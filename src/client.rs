@@ -2,8 +2,11 @@ use std::fmt;
 use std::fmt::Write as _;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, RETRY_AFTER, USER_AGENT};
-use reqwest::{Method, StatusCode};
+use reqwest::header::{
+  AUTHORIZATION, CONTENT_TYPE, HeaderMap, LOCATION, RETRY_AFTER, USER_AGENT,
+};
+use reqwest::redirect::Policy;
+use reqwest::{Method, Response, StatusCode, Url};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -15,6 +18,8 @@ use crate::emails::Emails;
 use crate::error::{ApiError, Error, ErrorName, Result};
 use crate::events::Events;
 use crate::images::Images;
+use crate::inboxes::Inboxes;
+use crate::messages::Messages;
 use crate::segments::Segments;
 use crate::templates::Templates;
 use crate::topics::Topics;
@@ -31,6 +36,7 @@ const SDK_USER_AGENT: &str = concat!("inboxjot-rust/", env!("CARGO_PKG_VERSION")
 #[derive(Clone)]
 pub struct Inboxjot {
   http: reqwest::Client,
+  downloads: Option<reqwest::Client>,
   api_key: String,
   base_url: String,
   timeout: Duration,
@@ -116,6 +122,16 @@ impl Inboxjot {
     Webhooks::new(self)
   }
 
+  /// Addresses that receive mail.
+  pub fn inboxes(&self) -> Inboxes<'_> {
+    Inboxes::new(self)
+  }
+
+  /// Received messages, their tags, notes and files.
+  pub fn messages(&self) -> Messages<'_> {
+    Messages::new(self)
+  }
+
   pub(crate) async fn send<T: DeserializeOwned>(
     &self,
     method: Method,
@@ -136,7 +152,60 @@ impl Inboxjot {
     body: Option<&(impl Serialize + ?Sized)>,
     idempotency_key: Option<&str>,
   ) -> Result<T> {
-    let url = build_url(&self.base_url, segments);
+    let response = self
+      .execute(
+        &self.http,
+        method,
+        segments,
+        query,
+        body,
+        idempotency_key,
+        StatusCode::is_success,
+      )
+      .await?;
+    let bytes = response.bytes().await?;
+
+    Ok(serde_json::from_slice(&bytes)?)
+  }
+
+  pub(crate) async fn get_redirect(&self, segments: &[&str]) -> Result<String> {
+    let http = match &self.downloads {
+      Some(http) => http.clone(),
+      None => build_no_redirect_client()?,
+    };
+
+    let response = self
+      .execute(
+        &http,
+        Method::GET,
+        segments,
+        NO_QUERY,
+        NO_BODY,
+        None,
+        StatusCode::is_redirection,
+      )
+      .await?;
+
+    response
+      .headers()
+      .get(LOCATION)
+      .and_then(|value| value.to_str().ok())
+      .and_then(|location| Url::parse(location).ok())
+      .map(String::from)
+      .ok_or(Error::MissingDownloadLink)
+  }
+
+  async fn execute(
+    &self,
+    http: &reqwest::Client,
+    method: Method,
+    segments: &[&str],
+    query: Option<&(impl Serialize + ?Sized)>,
+    body: Option<&(impl Serialize + ?Sized)>,
+    idempotency_key: Option<&str>,
+    is_done: fn(&StatusCode) -> bool,
+  ) -> Result<Response> {
+    let url = build_url(&self.base_url, segments)?;
     let body = body.map(serde_json::to_vec).transpose()?;
     let is_safe =
       method == Method::GET || method == Method::DELETE || idempotency_key.is_some();
@@ -144,8 +213,7 @@ impl Inboxjot {
     let mut attempt = 0;
     loop {
       let authorization = format!("Bearer {}", self.api_key);
-      let mut request = self
-        .http
+      let mut request = http
         .request(method.clone(), &url)
         .timeout(self.timeout)
         .header(AUTHORIZATION, authorization)
@@ -175,9 +243,8 @@ impl Inboxjot {
       };
 
       let status = response.status();
-      if status.is_success() {
-        let bytes = response.bytes().await?;
-        return Ok(serde_json::from_slice(&bytes)?);
+      if is_done(&status) {
+        return Ok(response);
       }
 
       let retry_after = read_retry_after(response.headers());
@@ -271,6 +338,7 @@ impl InboxjotBuilder {
   pub fn build(self) -> Inboxjot {
     Inboxjot {
       http: self.http.unwrap_or_default(),
+      downloads: build_no_redirect_client().ok(),
       api_key: self.api_key,
       base_url: self.base_url,
       timeout: self.timeout,
@@ -279,10 +347,18 @@ impl InboxjotBuilder {
   }
 }
 
-fn build_url(base_url: &str, segments: &[&str]) -> String {
+fn build_no_redirect_client() -> reqwest::Result<reqwest::Client> {
+  reqwest::Client::builder().redirect(Policy::none()).build()
+}
+
+fn build_url(base_url: &str, segments: &[&str]) -> Result<String> {
   let mut url = base_url.to_owned();
 
   for segment in segments {
+    if segment.is_empty() || *segment == "." || *segment == ".." {
+      return Err(Error::InvalidId((*segment).to_owned()));
+    }
+
     url.push('/');
 
     for byte in segment.bytes() {
@@ -295,7 +371,7 @@ fn build_url(base_url: &str, segments: &[&str]) -> String {
     }
   }
 
-  url
+  Ok(url)
 }
 
 fn get_backoff(attempt: u32) -> Duration {
@@ -333,14 +409,27 @@ fn read_api_error(status: StatusCode, body: &[u8]) -> ApiError {
 #[cfg(test)]
 mod tests {
   use super::build_url;
+  use crate::Error;
 
   #[test]
   fn encodes_each_path_segment() {
     assert_eq!(
-      build_url("http://x", &["v1", "contacts", "ada+news@acme.dev"]),
+      build_url("http://x", &["v1", "contacts", "ada+news@acme.dev"]).unwrap(),
       "http://x/v1/contacts/ada%2Bnews@acme.dev"
     );
 
-    assert_eq!(build_url("http://x", &["v1", "a/b c"]), "http://x/v1/a%2Fb%20c");
+    assert_eq!(build_url("http://x", &["v1", "a/b c"]).unwrap(), "http://x/v1/a%2Fb%20c");
+    assert_eq!(
+      build_url("http://x", &["v1", "messages", "%2e%2e", "raw"]).unwrap(),
+      "http://x/v1/messages/%252e%252e/raw"
+    );
+  }
+
+  #[test]
+  fn refuses_a_segment_that_changes_the_path() {
+    for id in ["", ".", ".."] {
+      let result = build_url("http://x", &["v1", "messages", id, "raw"]);
+      assert!(matches!(result, Err(Error::InvalidId(segment)) if segment == id));
+    }
   }
 }

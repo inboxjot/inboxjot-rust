@@ -116,6 +116,12 @@ pub enum WebhookEventType {
   ContactUpdated,
   #[serde(rename = "contact.deleted")]
   ContactDeleted,
+  /// An inbox received a message.
+  #[serde(rename = "email.received")]
+  EmailReceived,
+  /// Inboxjot held a received message as spam or a virus.
+  #[serde(rename = "email.held")]
+  EmailHeld,
   #[serde(other)]
   Unknown,
 }
