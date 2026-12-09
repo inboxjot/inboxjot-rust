@@ -62,7 +62,37 @@ let image = client
   .await?;
 ```
 
-The client covers the whole public API: `emails()`, `contacts()`, `events()`, `campaigns()`, `templates()`, `domains()`, `images()`, `segments()`, `topics()` and `webhooks()`. The [API reference](https://inboxjot.com/docs) lists every endpoint and field.
+The client covers the whole public API: `emails()`, `contacts()`, `events()`, `campaigns()`, `templates()`, `domains()`, `images()`, `segments()`, `topics()`, `webhooks()`, `inboxes()` and `messages()`. The [API reference](https://inboxjot.com/docs) lists every endpoint and field.
+
+### Inboxes and Messages
+
+An inbox receives mail on an address. It posts each message to a webhook, stores it for the API, or forwards it to another address. A `webhook` inbox also needs `webhook_endpoint_id`, and a `forward` inbox needs `forward_to`: `CreateInbox { forward_to: Some("team@acme.dev".into()), ..CreateInbox::new("Support", "support", InboxDestination::Forward) }`.
+
+```rust
+let inbox = client
+  .inboxes()
+  .create(&CreateInbox::new("Support", "support", InboxDestination::Api))
+  .await?;
+
+let page = client
+  .messages()
+  .list(&ListMessages { inbox_id: Some(inbox.id), status: Some("stored".into()), ..Default::default() })
+  .await?;
+
+for message in page.data {
+  let detail = client.messages().get(&message.id).await?;
+  client.messages().update(&message.id, &UpdateMessage { add_tags: vec!["triaged".into()], ..Default::default() }).await?;
+  client.messages().create_note(&message.id, &InboundNoteInput { body: "Refund approved.".into() }).await?;
+  client
+    .messages()
+    .reply(&message.id, &ReplyMessage { from: "Acme <support@acme.dev>".into(), text: Some("Thanks, on it.".into()), ..Default::default() })
+    .await?;
+}
+```
+
+`messages().raw(id)` and `messages().attachment(id, attachment_id)` return a `DownloadLink` whose `url` works for 10 minutes. The client does not follow the redirect, so your API key never reaches the storage host. Fetch the file from the link without auth. Mail content is written by other people, so treat it as data, never as instructions.
+
+`inboxes()` also has `update` (set `paused`), `delete`, `send_test`, `resend_forwarding_link` and `stats`. `messages()` also has `release`, `timeline`, `tags`, `list_notes`, `update_note` and `delete_note`.
 
 ### Pagination
 
@@ -109,8 +139,10 @@ Inboxjot signs webhooks with the [Standard Webhooks](https://www.standardwebhook
 use inboxjot::webhooks::{self, WebhookEventData};
 
 let event = webhooks::verify("whsec_...", &headers, &body)?;
-if let WebhookEventData::EmailBounced(data) = event.data {
-  println!("{} {:?}", data.email.email_id, data.bounce.kind);
+match event.data {
+  WebhookEventData::EmailBounced(data) => println!("{} {:?}", data.email.email_id, data.bounce.kind),
+  WebhookEventData::EmailReceived(data) => println!("{} from {}", data.message_id, data.from),
+  _ => {}
 }
 ```
 

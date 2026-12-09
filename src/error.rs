@@ -22,6 +22,14 @@ pub enum Error {
 
   #[error("Image uploads do not accept an idempotency key")]
   UnsupportedIdempotencyKey,
+
+  /// An id is empty, `.` or `..`, so it would change the request path.
+  #[error("{0:?} is not a valid id")]
+  InvalidId(String),
+
+  /// A download route answered without a valid `Location` link.
+  #[error("The response has no download link")]
+  MissingDownloadLink,
 }
 
 impl Error {

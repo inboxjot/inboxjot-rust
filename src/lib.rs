@@ -7,6 +7,8 @@ mod emails;
 mod error;
 mod events;
 mod images;
+mod inboxes;
+mod messages;
 mod segments;
 mod shared;
 mod templates;
@@ -41,6 +43,21 @@ pub use self::emails::{
 pub use self::error::{ApiError, Error, ErrorItem, ErrorName, Result};
 pub use self::events::{Event, Events, TrackedBatch, TrackedEvent};
 pub use self::images::{Image, ImagePage, ImageType, Images, ListImages, UploadImage};
+pub use self::inboxes::{
+  CreateInbox, GetInboundStats, InboundDailyStat, InboundPreviousStats,
+  InboundStatTotals, InboundStatsReport, Inbox, InboxDestination, InboxForwardApprover,
+  InboxForwardStatus, InboxPage, InboxPausedBy, InboxStats, InboxStatus,
+  InboxWebhookEndpoint, Inboxes, ListInboxes, UpdateInbox,
+};
+pub use self::messages::{
+  DownloadLink, InboundAttachment, InboundAuthentication, InboundDelivery,
+  InboundDeliveryStatus, InboundForward, InboundHeader, InboundMessage,
+  InboundMessageDetail, InboundMessagePage, InboundMessageStatus, InboundNote,
+  InboundNoteAuthor, InboundNoteInput, InboundNoteKey, InboundNotePage, InboundSender,
+  InboundStatusReason, InboundTagList, InboundThreadEvent, InboundThreadEventKind,
+  InboundThreadTimeline, InboundVerdict, ListMessageTags, ListMessages, Messages,
+  ReplyMessage, UpdateMessage,
+};
 pub use self::segments::{
   AddedMembers, CreateSegment, ListSegmentMembers, ListSegments, RemovedMembers, Segment,
   SegmentConditions, SegmentListItem, SegmentMatch, SegmentMember, SegmentMemberPage,

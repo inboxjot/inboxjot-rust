@@ -1685,3 +1685,402 @@ fn sends_tracking_choices_only_when_set() {
     json!({ "to": ["ada@example.com"], "click_tracking": true })
   );
 }
+
+fn inbox() -> Value {
+  json!({
+      "id": "inb_1",
+      "name": "Support",
+      "local_part": "support",
+      "domain_id": "dom_1",
+      "address": "support@inbound.acme.dev",
+      "host": "inbound.acme.dev",
+      "destination": "forward",
+      "webhook_endpoint": null,
+      "forward_to": "team@acme.dev",
+      "forward_status": "awaiting_approval",
+      "forward_approver": { "id": "usr_1", "name": "Riti Shah" },
+      "status": "pending",
+      "paused_at": null,
+      "paused_by": null,
+      "stats": {
+          "received": 182,
+          "failed": 2,
+          "held": 1,
+          "last_message_at": AT,
+          "received_last_day": 4,
+          "delivered_last_day": 3,
+          "spam_last_day": 1,
+          "avg_delivery_ms": null
+      },
+      "created_at": AT,
+      "updated_at": AT
+  })
+}
+
+fn inbox_page() -> Value {
+  json!({ "data": [inbox()], "total": 1, "prev_cursor": null, "next_cursor": "c2" })
+}
+
+fn inbound_totals() -> Value {
+  json!({
+      "received": 2,
+      "delivered": 1,
+      "webhook": 1,
+      "api": 0,
+      "forwarded": 0,
+      "spam": 0,
+      "virus": 0,
+      "auth_failed": 0,
+      "failed": 0,
+      "rejected": 0,
+      "active_inboxes": 1
+  })
+}
+
+fn inbound_stats() -> Value {
+  let mut day = inbound_totals();
+  day["day"] = json!("2026-11-20");
+
+  json!({
+      "from": "2026-11-20",
+      "to": "2026-11-20",
+      "tz": "UTC",
+      "stats": [day],
+      "total": inbound_totals(),
+      "previous": null,
+      "refreshed_at": AT
+  })
+}
+
+#[tokio::test]
+async fn maps_inbox_methods_to_routes() {
+  let mock = start_mock(vec![
+    reply(200, inbox_page()),
+    reply(201, inbox()),
+    reply(200, inbox()),
+    reply(200, inbox()),
+    reply(200, status_ok()),
+    reply(200, status_ok()),
+    reply(200, inbox()),
+    reply(200, inbound_stats()),
+  ])
+  .await;
+
+  let client = mock.client();
+  let inboxes = client.inboxes();
+  let list = inboxjot::ListInboxes {
+    search: Some("sup".into()),
+    per_page: Some(10),
+    ..Default::default()
+  };
+  let create = inboxjot::CreateInbox {
+    forward_to: Some("team@acme.dev".into()),
+    ..inboxjot::CreateInbox::new(
+      "Support",
+      "support",
+      inboxjot::InboxDestination::Forward,
+    )
+  };
+  let update = inboxjot::UpdateInbox {
+    domain_id: Some(None),
+    paused: Some(true),
+    ..Default::default()
+  };
+  let stats = inboxjot::GetInboundStats {
+    from: "2026-11-01".into(),
+    to: "2026-11-30".into(),
+    tz: Some("Asia/Dhaka".into()),
+    ..Default::default()
+  };
+
+  inboxes.list(&list).await.unwrap();
+  inboxes.create(&create).await.unwrap();
+  inboxes.get("inb_1").await.unwrap();
+  inboxes.update("inb_1", &update).await.unwrap();
+  inboxes.delete("inb_1").await.unwrap();
+  inboxes.send_test("inb_1").await.unwrap();
+  inboxes.resend_forwarding_link("inb_1").await.unwrap();
+  inboxes.stats(&stats).await.unwrap();
+
+  assert_routes(
+    &mock,
+    &[
+      ("GET", "/v1/inboxes?search=sup&per_page=10"),
+      ("POST", "/v1/inboxes"),
+      ("GET", "/v1/inboxes/inb_1"),
+      ("PATCH", "/v1/inboxes/inb_1"),
+      ("DELETE", "/v1/inboxes/inb_1"),
+      ("POST", "/v1/inboxes/inb_1/test"),
+      ("POST", "/v1/inboxes/inb_1/forwarding/resend"),
+      ("GET", "/v1/inbound/stats?from=2026-11-01&to=2026-11-30&tz=Asia%2FDhaka"),
+    ],
+  );
+
+  let requests = mock.requests();
+  assert_eq!(
+    requests[1].json(),
+    json!({
+        "name": "Support",
+        "local_part": "support",
+        "destination": "forward",
+        "forward_to": "team@acme.dev"
+    })
+  );
+  assert_eq!(requests[3].json(), json!({ "domain_id": null, "paused": true }));
+}
+
+#[test]
+fn decodes_inboxes() {
+  let page: inboxjot::InboxPage = serde_json::from_value(inbox_page()).unwrap();
+  let inbox = &page.data[0];
+  assert_eq!(inbox.destination, inboxjot::InboxDestination::Forward);
+  assert_eq!(inbox.forward_status, Some(inboxjot::InboxForwardStatus::AwaitingApproval));
+  assert_eq!(inbox.forward_approver.as_ref().map(|a| a.name.as_str()), Some("Riti Shah"));
+  assert_eq!(inbox.status, inboxjot::InboxStatus::Pending);
+  assert_eq!(inbox.stats.avg_delivery_ms, None);
+  assert_eq!(page.next_cursor.as_deref(), Some("c2"));
+
+  let report: inboxjot::InboundStatsReport =
+    serde_json::from_value(inbound_stats()).unwrap();
+  assert_eq!(report.stats[0].day, "2026-11-20");
+  assert_eq!(report.stats[0].totals.received, 2);
+  assert_eq!(report.previous, None);
+}
+
+fn inbound_message() -> Value {
+  json!({
+      "id": "msg_1",
+      "inbox_id": "inb_1",
+      "inbox_name": "Support",
+      "thread_id": "thr_1",
+      "recipient": "support@inbound.acme.dev",
+      "from": { "email": "riti@example.com", "name": "Riti Shah" },
+      "subject": "Order 4821 arrived damaged",
+      "preview": "Hi, the box was crushed.",
+      "status": "held",
+      "status_reason": "spam",
+      "tags": ["billing"],
+      "attachment_count": 1,
+      "size": 48213,
+      "received_at": AT
+  })
+}
+
+fn inbound_message_detail() -> Value {
+  let mut detail = inbound_message();
+  let fields = json!({
+      "to": ["support@inbound.acme.dev"],
+      "cc": [],
+      "reply_to": [],
+      "message_id": "<CAF4mN2x7Qp@mail.example.com>",
+      "in_reply_to": null,
+      "references": [],
+      "text": "Hi, the box was crushed.",
+      "html": null,
+      "reply_text": "Hi, the box was crushed.",
+      "headers": [{ "name": "Subject", "value": "Order 4821 arrived damaged" }],
+      "authentication": { "spf": "pass", "dkim": "fail", "dmarc": null },
+      "spam": "fail",
+      "virus": "pass",
+      "attachments": [{
+          "id": "att_1",
+          "filename": "photo.jpg",
+          "content_type": "image/jpeg",
+          "size": 41820,
+          "content_id": null,
+          "disposition": "attachment",
+          "blocked": false
+      }],
+      "deliveries": [{
+          "endpoint_id": "whk_1",
+          "endpoint_name": null,
+          "url": null,
+          "status": "retrying",
+          "response_status": 500,
+          "duration_ms": 182,
+          "attempts": 2,
+          "next_attempt_at": AT,
+          "last_attempt_at": AT
+      }],
+      "previous_id": null,
+      "next_id": "msg_0"
+  });
+  detail
+    .as_object_mut()
+    .unwrap()
+    .extend(fields.as_object().unwrap().clone());
+
+  detail
+}
+
+fn inbound_note() -> Value {
+  json!({
+      "id": "note_1",
+      "body": "Refund approved.",
+      "author": null,
+      "api_key": { "id": "key_1", "name": "CI key" },
+      "created_at": AT,
+      "updated_at": AT
+  })
+}
+
+fn inbound_timeline() -> Value {
+  let event = json!({
+      "kind": "message_written",
+      "at": AT,
+      "message_id": "msg_1",
+      "email_id": null,
+      "name": "Riti Shah",
+      "address": "riti@example.com",
+      "recipient": "support@inbound.acme.dev",
+      "text": "Hi, the box was crushed.",
+      "attachments": ["photo.jpg"],
+      "status": "held",
+      "source": null
+  });
+
+  json!({ "data": [event] })
+}
+
+#[tokio::test]
+async fn maps_message_methods_to_routes() {
+  let mock = start_mock(vec![
+    reply(200, json!({ "data": [inbound_message()], "total": 1, "prev_cursor": null, "next_cursor": null })),
+    reply(200, inbound_message_detail()),
+    reply(200, inbound_message_detail()),
+    reply(200, inbound_message_detail()),
+    reply(202, json!({ "id": "eml_1" })),
+    reply(200, inbound_timeline()),
+    reply(200, json!({ "data": ["billing"] })),
+    reply(200, json!({ "data": [inbound_note()], "total": 1, "prev_cursor": null, "next_cursor": null })),
+    reply(201, inbound_note()),
+    reply(200, inbound_note()),
+    reply(200, status_ok()),
+  ])
+  .await;
+
+  let client = mock.client();
+  let messages = client.messages();
+  let list = inboxjot::ListMessages {
+    status: Some("held,failed".into()),
+    inbox_id: Some("inb_1".into()),
+    tag: Some("billing".into()),
+    ..Default::default()
+  };
+  let update = inboxjot::UpdateMessage {
+    add_tags: vec!["billing".into()],
+    ..Default::default()
+  };
+  let reply_body = inboxjot::ReplyMessage {
+    from: "Acme <support@acme.dev>".into(),
+    text: Some("A new mug is on its way.".into()),
+    ..Default::default()
+  };
+  let tags = inboxjot::ListMessageTags { search: Some("bi".into()) };
+  let note = inboxjot::InboundNoteInput { body: "Refund approved.".into() };
+  let page = inboxjot::PageParams { per_page: Some(5), ..Default::default() };
+
+  messages.list(&list).await.unwrap();
+  messages.get("msg_1").await.unwrap();
+  messages.update("msg_1", &update).await.unwrap();
+  messages.release("msg_1").await.unwrap();
+  let queued = messages.reply("msg_1", &reply_body).await.unwrap();
+  messages.timeline("msg_1").await.unwrap();
+  messages.tags(&tags).await.unwrap();
+  messages.list_notes("msg_1", &page).await.unwrap();
+  messages.create_note("msg_1", &note).await.unwrap();
+  messages.update_note("msg_1", "note_1", &note).await.unwrap();
+  messages.delete_note("msg_1", "note_1").await.unwrap();
+
+  assert_eq!(queued.id, "eml_1");
+  assert_routes(
+    &mock,
+    &[
+      ("GET", "/v1/messages?status=held%2Cfailed&inbox_id=inb_1&tag=billing"),
+      ("GET", "/v1/messages/msg_1"),
+      ("PATCH", "/v1/messages/msg_1"),
+      ("POST", "/v1/messages/msg_1/release"),
+      ("POST", "/v1/messages/msg_1/reply"),
+      ("GET", "/v1/messages/msg_1/timeline"),
+      ("GET", "/v1/messages/tags?search=bi"),
+      ("GET", "/v1/messages/msg_1/notes?per_page=5"),
+      ("POST", "/v1/messages/msg_1/notes"),
+      ("PATCH", "/v1/messages/msg_1/notes/note_1"),
+      ("DELETE", "/v1/messages/msg_1/notes/note_1"),
+    ],
+  );
+
+  let requests = mock.requests();
+  assert_eq!(requests[2].json(), json!({ "add_tags": ["billing"] }));
+  assert_eq!(
+    requests[4].json(),
+    json!({ "from": "Acme <support@acme.dev>", "text": "A new mug is on its way." })
+  );
+  assert_eq!(requests[8].json(), json!({ "body": "Refund approved." }));
+}
+
+#[test]
+fn decodes_inbound_messages() {
+  let detail: inboxjot::InboundMessageDetail =
+    serde_json::from_value(inbound_message_detail()).unwrap();
+  assert_eq!(detail.message.status, inboxjot::InboundMessageStatus::Held);
+  assert_eq!(detail.message.status_reason, Some(inboxjot::InboundStatusReason::Spam));
+  assert_eq!(detail.message.from.name.as_deref(), Some("Riti Shah"));
+  assert_eq!(detail.authentication.dkim, Some(inboxjot::InboundVerdict::Fail));
+  assert_eq!(detail.authentication.dmarc, None);
+  assert_eq!(detail.deliveries[0].status, inboxjot::InboundDeliveryStatus::Retrying);
+  assert_eq!(detail.deliveries[0].response_status, Some(500));
+  assert_eq!(detail.forward, None);
+
+  let timeline: inboxjot::InboundThreadTimeline =
+    serde_json::from_value(inbound_timeline()).unwrap();
+  assert_eq!(timeline.data[0].kind, inboxjot::InboundThreadEventKind::MessageWritten);
+
+  let note: inboxjot::InboundNote = serde_json::from_value(inbound_note()).unwrap();
+  assert_eq!(note.author, None);
+  assert_eq!(note.api_key.unwrap().name, "CI key");
+}
+
+#[tokio::test]
+async fn returns_download_links_without_following_them() {
+  let storage = start_mock(Vec::new()).await;
+  let link = format!("{}/raw/msg_1.eml?sig=1", storage.url);
+  let location: &'static str =
+    Box::leak(format!("location: {link}\r\n").into_boxed_str());
+  let mock =
+    start_mock(vec![reply_with(302, location, ""), reply_with(302, location, "")]).await;
+  let client = mock.client();
+  let messages = client.messages();
+
+  assert_eq!(messages.raw("msg_1").await.unwrap().url, link);
+  assert_eq!(messages.attachment("msg_1", "att_1").await.unwrap().url, link);
+  assert_routes(
+    &mock,
+    &[("GET", "/v1/messages/msg_1/raw"), ("GET", "/v1/messages/msg_1/attachments/att_1")],
+  );
+  assert_eq!(mock.requests()[0].header("authorization"), Some("Bearer ibx_test"));
+  assert!(storage.requests().is_empty());
+}
+
+#[tokio::test]
+async fn fails_a_download_without_a_link() {
+  let mock = start_mock(vec![reply(302, "")]).await;
+
+  let error = mock.client().messages().raw("msg_1").await.unwrap_err();
+
+  assert!(matches!(error, Error::MissingDownloadLink));
+}
+
+#[tokio::test]
+async fn refuses_an_id_that_changes_the_path() {
+  let mock = start_mock(Vec::new()).await;
+  let client = mock.client();
+
+  let error = client.messages().attachment("msg_1", "..").await.unwrap_err();
+  assert!(matches!(error, Error::InvalidId(id) if id == ".."));
+
+  let error = client.inboxes().delete("").await.unwrap_err();
+  assert!(matches!(error, Error::InvalidId(id) if id.is_empty()));
+
+  assert!(mock.requests().is_empty());
+}
