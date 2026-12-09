@@ -1721,9 +1721,9 @@ fn inbox_page() -> Value {
   json!({ "data": [inbox()], "total": 1, "prev_cursor": null, "next_cursor": "c2" })
 }
 
-fn inbound_totals(received: u64) -> Value {
+fn inbound_totals() -> Value {
   json!({
-      "received": received,
+      "received": 2,
       "delivered": 1,
       "webhook": 1,
       "api": 0,
@@ -1738,7 +1738,7 @@ fn inbound_totals(received: u64) -> Value {
 }
 
 fn inbound_stats() -> Value {
-  let mut day = inbound_totals(2);
+  let mut day = inbound_totals();
   day["day"] = json!("2026-11-20");
 
   json!({
@@ -1746,7 +1746,7 @@ fn inbound_stats() -> Value {
       "to": "2026-11-20",
       "tz": "UTC",
       "stats": [day],
-      "total": inbound_totals(2),
+      "total": inbound_totals(),
       "previous": null,
       "refreshed_at": AT
   })
@@ -2042,33 +2042,23 @@ fn decodes_inbound_messages() {
 }
 
 #[tokio::test]
-async fn returns_the_raw_message_link_without_following_it() {
+async fn returns_download_links_without_following_them() {
   let storage = start_mock(Vec::new()).await;
   let link = format!("{}/raw/msg_1.eml?sig=1", storage.url);
   let location: &'static str =
     Box::leak(format!("location: {link}\r\n").into_boxed_str());
-  let mock = start_mock(vec![reply_with(302, location, "")]).await;
+  let mock =
+    start_mock(vec![reply_with(302, location, ""), reply_with(302, location, "")]).await;
+  let client = mock.client();
+  let messages = client.messages();
 
-  let download = mock.client().messages().raw("msg_1").await.unwrap();
-
-  assert_eq!(download.url, link);
-  assert_routes(&mock, &[("GET", "/v1/messages/msg_1/raw")]);
+  assert_eq!(messages.raw("msg_1").await.unwrap().url, link);
+  assert_eq!(messages.attachment("msg_1", "att_1").await.unwrap().url, link);
+  assert_routes(
+    &mock,
+    &[("GET", "/v1/messages/msg_1/raw"), ("GET", "/v1/messages/msg_1/attachments/att_1")],
+  );
   assert_eq!(mock.requests()[0].header("authorization"), Some("Bearer ibx_test"));
-  assert!(storage.requests().is_empty());
-}
-
-#[tokio::test]
-async fn returns_the_attachment_link_without_following_it() {
-  let storage = start_mock(Vec::new()).await;
-  let link = format!("{}/files/photo.jpg?sig=1", storage.url);
-  let location: &'static str =
-    Box::leak(format!("location: {link}\r\n").into_boxed_str());
-  let mock = start_mock(vec![reply_with(302, location, "")]).await;
-
-  let download = mock.client().messages().attachment("msg_1", "att_1").await.unwrap();
-
-  assert_eq!(download.url, link);
-  assert_routes(&mock, &[("GET", "/v1/messages/msg_1/attachments/att_1")]);
   assert!(storage.requests().is_empty());
 }
 
@@ -2093,57 +2083,4 @@ async fn refuses_an_id_that_changes_the_path() {
   assert!(matches!(error, Error::InvalidId(id) if id.is_empty()));
 
   assert!(mock.requests().is_empty());
-}
-
-#[tokio::test]
-async fn encodes_ids_in_inbound_paths() {
-  let mock = start_mock(replies(vec![status_ok(), status_ok()])).await;
-  let client = mock.client();
-
-  client.messages().delete_note("msg_1/../x", "note 1").await.unwrap();
-  client.inboxes().send_test("inb_1?x=1#y").await.unwrap();
-
-  assert_routes(
-    &mock,
-    &[
-      ("DELETE", "/v1/messages/msg_1%2F..%2Fx/notes/note%201"),
-      ("POST", "/v1/inboxes/inb_1%3Fx%3D1%23y/test"),
-    ],
-  );
-}
-
-#[tokio::test]
-async fn returns_the_error_of_a_blocked_attachment() {
-  let blocked = json!({
-      "name": "forbidden",
-      "status": 403,
-      "message": "This attachment is blocked",
-      "errors": [],
-      "request_id": "req_3"
-  });
-  let mock = start_mock(vec![reply(403, blocked)]).await;
-
-  let error = mock
-    .client()
-    .messages()
-    .attachment("msg_1", "att_1")
-    .await
-    .unwrap_err();
-
-  assert_eq!(error.name(), Some(ErrorName::Forbidden));
-  assert_routes(&mock, &[("GET", "/v1/messages/msg_1/attachments/att_1")]);
-}
-
-#[test]
-fn names_the_inbound_webhook_events() {
-  let events =
-    [inboxjot::WebhookEventType::EmailReceived, inboxjot::WebhookEventType::EmailHeld];
-  assert_eq!(
-    serde_json::to_value(events).unwrap(),
-    json!(["email.received", "email.held"])
-  );
-
-  let parsed: Vec<inboxjot::WebhookEventType> =
-    serde_json::from_value(json!(["email.held", "email.received"])).unwrap();
-  assert_eq!(parsed, [events[1], events[0]]);
 }

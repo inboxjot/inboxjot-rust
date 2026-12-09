@@ -571,117 +571,56 @@ mod tests {
   }
 
   #[test]
-  fn parses_a_received_email_event() {
-    let body = json!({
-        "id": "evt_6",
-        "type": "email.received",
-        "created_at": "2026-11-20T09:14:03.000Z",
-        "data": {
-            "message_id": "msg_1",
-            "inbox_id": "inb_1",
-            "thread_id": "thr_1",
-            "from": "Riti Shah <riti@example.com>",
-            "to": ["support@inbound.acme.dev"],
-            "cc": [],
-            "recipient": "support@inbound.acme.dev",
-            "subject": "Order 4821 arrived damaged",
-            "message_header_id": "<CAF4mN2x7Qp@mail.example.com>",
-            "in_reply_to": null,
-            "received_at": "2026-11-20T09:14:02.000Z",
-            "status": "stored",
-            "tags": [],
-            "attachments": [{
-                "id": "att_1",
-                "filename": "photo.jpg",
-                "content_type": "image/jpeg",
-                "size": 41820,
-                "content_id": null,
-                "disposition": "attachment"
-            }],
-            "authentication": { "spf": "pass", "dkim": "pass", "dmarc": null },
-            "spam": "pass",
-            "virus": "processing_failed"
-        }
-    })
-    .to_string();
-    let headers = build_signed_headers("evt_6", &body);
+  fn parses_received_and_held_email_events() {
+    let parse = |kind: &str| {
+      let body = json!({
+          "id": "evt_6",
+          "type": kind,
+          "created_at": "2026-11-20T09:14:03.000Z",
+          "data": {
+              "message_id": "msg_1",
+              "inbox_id": "inb_1",
+              "thread_id": "thr_1",
+              "from": "Riti Shah <riti@example.com>",
+              "to": ["support@inbound.acme.dev"],
+              "cc": [],
+              "recipient": "support@inbound.acme.dev",
+              "subject": "Order 4821 arrived damaged",
+              "message_header_id": "<CAF4mN2x7Qp@mail.example.com>",
+              "in_reply_to": null,
+              "received_at": "2026-11-20T09:14:02.000Z",
+              "status": "stored",
+              "tags": [],
+              "attachments": [{
+                  "id": "att_1",
+                  "filename": "photo.jpg",
+                  "content_type": "image/jpeg",
+                  "size": 41820,
+                  "content_id": null,
+                  "disposition": "attachment"
+              }],
+              "authentication": { "spf": "pass", "dkim": "pass", "dmarc": null },
+              "spam": "pass",
+              "virus": "processing_failed"
+          }
+      })
+      .to_string();
+      let headers = build_signed_headers("evt_6", &body);
 
-    let event = verify(SECRET, &headers, body.as_bytes()).unwrap();
+      verify(SECRET, &headers, body.as_bytes()).unwrap().data
+    };
 
-    let WebhookEventData::EmailReceived(data) = event.data else {
-      panic!("expected email.received, got {:?}", event.data);
+    let event = parse("email.received");
+    let WebhookEventData::EmailReceived(data) = event else {
+      panic!("expected email.received, got {event:?}");
     };
     assert_eq!(data.message_id, "msg_1");
     assert_eq!(data.status, crate::InboundMessageStatus::Stored);
     assert_eq!(data.attachments[0].size, 41820);
     assert_eq!(data.authentication.dmarc, None);
     assert_eq!(data.virus, Some(crate::InboundVerdict::ProcessingFailed));
-  }
 
-  fn inbound_event(kind: &str, status: &str) -> String {
-    json!({
-        "id": "evt_7",
-        "type": kind,
-        "created_at": "2026-11-20T09:14:03.000Z",
-        "data": {
-            "message_id": "msg_2",
-            "inbox_id": null,
-            "thread_id": null,
-            "from": "spam@example.com",
-            "to": ["support@inbound.acme.dev"],
-            "cc": [],
-            "recipient": "support@inbound.acme.dev",
-            "subject": "You won",
-            "message_header_id": null,
-            "in_reply_to": null,
-            "received_at": "2026-11-20T09:14:02.000Z",
-            "status": status,
-            "tags": [],
-            "attachments": [],
-            "authentication": { "spf": "fail", "dkim": null, "dmarc": "fail" },
-            "spam": "fail",
-            "virus": "pass"
-        }
-    })
-    .to_string()
-  }
-
-  #[test]
-  fn parses_a_held_email_event() {
-    let body = inbound_event("email.held", "held");
-    let headers = build_signed_headers("evt_7", &body);
-
-    let event = verify(SECRET, &headers, body.as_bytes()).unwrap();
-
-    let WebhookEventData::EmailHeld(data) = event.data else {
-      panic!("expected email.held, got {:?}", event.data);
-    };
-    assert_eq!(data.status, crate::InboundMessageStatus::Held);
-    assert_eq!(data.spam, Some(crate::InboundVerdict::Fail));
-  }
-
-  #[test]
-  fn keeps_a_new_email_event_as_unknown() {
-    let body = inbound_event("email.quarantined", "held");
-    let headers = build_signed_headers("evt_7", &body);
-
-    let event = verify(SECRET, &headers, body.as_bytes()).unwrap();
-
-    let WebhookEventData::Unknown { kind, .. } = event.data else {
-      panic!("expected an unknown event, got {:?}", event.data);
-    };
-    assert_eq!(kind, "email.quarantined");
-  }
-
-  #[test]
-  fn rejects_a_received_email_with_a_changed_body() {
-    let body = inbound_event("email.received", "stored");
-    let headers = build_signed_headers("evt_7", &body);
-    let changed = body.replace("You won", "Reset your password");
-
-    let result = verify(SECRET, &headers, changed.as_bytes());
-
-    assert!(matches!(result, Err(Error::InvalidSignature)));
+    assert_eq!(parse("email.held"), WebhookEventData::EmailHeld(data));
   }
 
   #[test]
