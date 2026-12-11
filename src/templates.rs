@@ -1,9 +1,10 @@
 use reqwest::Method;
+use reqwest::header::{HeaderName, IF_MATCH};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::Inboxjot;
-use crate::client::NO_BODY;
+use crate::client::{IDEMPOTENCY_KEY, NO_BODY};
 use crate::error::Result;
 use crate::shared::{
   CreateVersion, DocumentVersion, DocumentVersionDetail, DocumentVersionPage,
@@ -14,15 +15,24 @@ use crate::shared::{
 pub struct Templates<'a> {
   client: &'a Inboxjot,
   idempotency_key: Option<String>,
+  if_match: Option<String>,
 }
 
 impl<'a> Templates<'a> {
   pub(crate) fn new(client: &'a Inboxjot) -> Self {
-    Self { client, idempotency_key: None }
+    Self { client, idempotency_key: None, if_match: None }
   }
 
   pub fn idempotency_key(mut self, key: impl Into<String>) -> Self {
     self.idempotency_key = Some(key.into());
+    self
+  }
+
+  /// Sends `If-Match` with [`Templates::update`]. The update fails with
+  /// [`ErrorName::PreconditionFailed`](crate::ErrorName::PreconditionFailed) when the
+  /// draft changed after this [`Template::etag`].
+  pub fn if_match(mut self, etag: impl Into<String>) -> Self {
+    self.if_match = Some(etag.into());
     self
   }
 
@@ -53,9 +63,14 @@ impl<'a> Templates<'a> {
     template: &UpdateTemplate,
   ) -> Result<Template> {
     let path = ["v1", "templates", template_id];
+    let headers: Vec<(HeaderName, &str)> =
+      [(IDEMPOTENCY_KEY, self.key()), (IF_MATCH, self.if_match.as_deref())]
+        .into_iter()
+        .filter_map(|(name, value)| Some((name, value?)))
+        .collect();
     self
       .client
-      .send(Method::PATCH, &path, Some(template), self.key())
+      .send_with_headers(Method::PATCH, &path, Some(template), &headers)
       .await
   }
 
@@ -210,6 +225,8 @@ pub struct Template {
 
   pub created_at: String,
   pub updated_at: String,
+  /// The version of the draft. Pass it to [`Templates::if_match`].
+  pub etag: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
