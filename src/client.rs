@@ -144,6 +144,29 @@ impl Inboxjot {
       .await
   }
 
+  pub(crate) async fn send_with_headers<T: DeserializeOwned>(
+    &self,
+    method: Method,
+    segments: &[&str],
+    body: Option<&(impl Serialize + ?Sized)>,
+    headers: &[(&'static str, &str)],
+  ) -> Result<T> {
+    let response = self
+      .execute(
+        &self.http,
+        method,
+        segments,
+        NO_QUERY,
+        body,
+        headers,
+        StatusCode::is_success,
+      )
+      .await?;
+    let bytes = response.bytes().await?;
+
+    Ok(serde_json::from_slice(&bytes)?)
+  }
+
   pub(crate) async fn send_with_query<T: DeserializeOwned>(
     &self,
     method: Method,
@@ -159,7 +182,7 @@ impl Inboxjot {
         segments,
         query,
         body,
-        idempotency_key,
+        idempotency_key.map(|key| ("idempotency-key", key)).as_slice(),
         StatusCode::is_success,
       )
       .await?;
@@ -181,7 +204,7 @@ impl Inboxjot {
         segments,
         NO_QUERY,
         NO_BODY,
-        None,
+        &[],
         StatusCode::is_redirection,
       )
       .await?;
@@ -202,13 +225,14 @@ impl Inboxjot {
     segments: &[&str],
     query: Option<&(impl Serialize + ?Sized)>,
     body: Option<&(impl Serialize + ?Sized)>,
-    idempotency_key: Option<&str>,
+    headers: &[(&'static str, &str)],
     is_done: fn(&StatusCode) -> bool,
   ) -> Result<Response> {
     let url = build_url(&self.base_url, segments)?;
     let body = body.map(serde_json::to_vec).transpose()?;
-    let is_safe =
-      method == Method::GET || method == Method::DELETE || idempotency_key.is_some();
+    let is_safe = method == Method::GET
+      || method == Method::DELETE
+      || headers.iter().any(|(name, _)| *name == "idempotency-key");
 
     let mut attempt = 0;
     loop {
@@ -223,8 +247,8 @@ impl Inboxjot {
         request = request.query(query);
       }
 
-      if let Some(key) = idempotency_key {
-        request = request.header("idempotency-key", key);
+      for (name, value) in headers {
+        request = request.header(*name, *value);
       }
 
       if let Some(body) = &body {

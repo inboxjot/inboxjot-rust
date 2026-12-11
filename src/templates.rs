@@ -14,15 +14,24 @@ use crate::shared::{
 pub struct Templates<'a> {
   client: &'a Inboxjot,
   idempotency_key: Option<String>,
+  if_match: Option<String>,
 }
 
 impl<'a> Templates<'a> {
   pub(crate) fn new(client: &'a Inboxjot) -> Self {
-    Self { client, idempotency_key: None }
+    Self { client, idempotency_key: None, if_match: None }
   }
 
   pub fn idempotency_key(mut self, key: impl Into<String>) -> Self {
     self.idempotency_key = Some(key.into());
+    self
+  }
+
+  /// Sends `If-Match` with [`Templates::update`]. The update fails with
+  /// [`ErrorName::PreconditionFailed`](crate::ErrorName::PreconditionFailed) when the
+  /// draft changed after this [`Template::etag`].
+  pub fn if_match(mut self, etag: impl Into<String>) -> Self {
+    self.if_match = Some(etag.into());
     self
   }
 
@@ -53,9 +62,14 @@ impl<'a> Templates<'a> {
     template: &UpdateTemplate,
   ) -> Result<Template> {
     let path = ["v1", "templates", template_id];
+    let headers: Vec<(&str, &str)> =
+      [("idempotency-key", self.key()), ("if-match", self.if_match.as_deref())]
+        .into_iter()
+        .filter_map(|(name, value)| Some((name, value?)))
+        .collect();
     self
       .client
-      .send(Method::PATCH, &path, Some(template), self.key())
+      .send_with_headers(Method::PATCH, &path, Some(template), &headers)
       .await
   }
 
@@ -166,9 +180,6 @@ pub struct UpdateTemplate {
   pub html: Option<String>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub content: Option<Map<String, Value>>,
-
-  #[serde(skip_serializing_if = "Option::is_none")]
-  pub base_updated_at: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
@@ -213,6 +224,8 @@ pub struct Template {
 
   pub created_at: String,
   pub updated_at: String,
+  /// The version of the draft. Pass it to [`Templates::if_match`].
+  pub etag: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]

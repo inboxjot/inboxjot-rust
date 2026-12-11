@@ -421,7 +421,7 @@ fn reads_the_error_names_added_to_the_api() {
   let names = [
     ("unsupported_media_type", ErrorName::UnsupportedMediaType),
     ("service_unavailable", ErrorName::ServiceUnavailable),
-    ("edit_conflict", ErrorName::EditConflict),
+    ("precondition_failed", ErrorName::PreconditionFailed),
     ("some_new_error", ErrorName::Unknown),
   ];
 
@@ -886,7 +886,8 @@ fn template() -> Value {
       "published_version_id": null,
       "has_unpublished_changes": true,
       "created_at": AT,
-      "updated_at": AT
+      "updated_at": AT,
+      "etag": "\"v1\""
   })
 }
 
@@ -931,11 +932,7 @@ async fn maps_template_methods_to_routes() {
     starter_id: Some("welcome".into()),
     ..Default::default()
   };
-  let update = inboxjot::UpdateTemplate {
-    reply_to: Some(None),
-    base_updated_at: Some(AT.into()),
-    ..Default::default()
-  };
+  let update = inboxjot::UpdateTemplate { reply_to: Some(None), ..Default::default() };
   let params = inboxjot::ListTemplates {
     sort: Some(inboxjot::TemplateSort::Updated),
     ..Default::default()
@@ -974,8 +971,38 @@ async fn maps_template_methods_to_routes() {
 
   let requests = mock.requests();
   assert_eq!(requests[1].json(), json!({ "name": "Welcome", "starter_id": "welcome" }));
-  assert_eq!(requests[3].json(), json!({ "reply_to": null, "base_updated_at": AT }));
+  assert_eq!(requests[3].json(), json!({ "reply_to": null }));
+  assert_eq!(requests[3].header("if-match"), None);
   assert_eq!(requests[9].json(), json!({ "name": "Final" }));
+}
+
+#[tokio::test]
+async fn sends_if_match_and_does_not_retry_a_stale_update() {
+  let body = json!({
+    "name": "precondition_failed",
+    "status": 412,
+    "message": "The template changed after the version in If-Match.",
+    "errors": []
+  });
+  let mock = start_mock(vec![reply(412, body)]).await;
+
+  let client = mock.client();
+  let update =
+    inboxjot::UpdateTemplate { subject: Some("Hi".into()), ..Default::default() };
+  let error = client
+    .templates()
+    .idempotency_key("k1")
+    .if_match("\"v1\"")
+    .update("tpl_1", &update)
+    .await
+    .unwrap_err();
+
+  let Error::Api(error) = error else { panic!("expected an API error, got {error:?}") };
+  assert_eq!(error.name, ErrorName::PreconditionFailed);
+  let requests = mock.requests();
+  assert_eq!(requests.len(), 1);
+  assert_eq!(requests[0].header("if-match"), Some("\"v1\""));
+  assert_eq!(requests[0].header("idempotency-key"), Some("k1"));
 }
 
 #[test]
@@ -983,6 +1010,7 @@ fn decodes_templates() {
   let template: inboxjot::Template = serde_json::from_value(template()).unwrap();
   assert_eq!(template.published_version_id, None);
   assert!(template.has_unpublished_changes);
+  assert_eq!(template.etag, "\"v1\"");
 
   let page: inboxjot::TemplatePage = serde_json::from_value(template_page()).unwrap();
   assert_eq!(page.data[0].stats.sent, 10);

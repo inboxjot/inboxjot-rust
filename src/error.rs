@@ -73,7 +73,7 @@ pub enum ErrorName {
   UserNotVerified,
   RateLimitExceeded,
   Conflict,
-  EditConflict,
+  PreconditionFailed,
   LimitExceeded,
   ReauthenticationRequired,
   InvalidIdempotencyKey,
