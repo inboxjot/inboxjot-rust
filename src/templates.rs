@@ -166,6 +166,9 @@ pub struct UpdateTemplate {
   pub html: Option<String>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub content: Option<Map<String, Value>>,
+
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub base_updated_at: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]

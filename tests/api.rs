@@ -421,6 +421,7 @@ fn reads_the_error_names_added_to_the_api() {
   let names = [
     ("unsupported_media_type", ErrorName::UnsupportedMediaType),
     ("service_unavailable", ErrorName::ServiceUnavailable),
+    ("edit_conflict", ErrorName::EditConflict),
     ("some_new_error", ErrorName::Unknown),
   ];
 
@@ -930,7 +931,11 @@ async fn maps_template_methods_to_routes() {
     starter_id: Some("welcome".into()),
     ..Default::default()
   };
-  let update = inboxjot::UpdateTemplate { reply_to: Some(None), ..Default::default() };
+  let update = inboxjot::UpdateTemplate {
+    reply_to: Some(None),
+    base_updated_at: Some(AT.into()),
+    ..Default::default()
+  };
   let params = inboxjot::ListTemplates {
     sort: Some(inboxjot::TemplateSort::Updated),
     ..Default::default()
@@ -969,7 +974,7 @@ async fn maps_template_methods_to_routes() {
 
   let requests = mock.requests();
   assert_eq!(requests[1].json(), json!({ "name": "Welcome", "starter_id": "welcome" }));
-  assert_eq!(requests[3].json(), json!({ "reply_to": null }));
+  assert_eq!(requests[3].json(), json!({ "reply_to": null, "base_updated_at": AT }));
   assert_eq!(requests[9].json(), json!({ "name": "Final" }));
 }
 
