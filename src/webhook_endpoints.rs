@@ -122,6 +122,33 @@ pub enum WebhookEventType {
   /// Inboxjot held a received message as spam or a virus.
   #[serde(rename = "email.held")]
   EmailHeld,
+  /// A contact can get marketing email from a brand again.
+  #[serde(rename = "contact.subscribed")]
+  ContactSubscribed,
+  /// A contact stops getting marketing email from a brand.
+  #[serde(rename = "contact.unsubscribed")]
+  ContactUnsubscribed,
+  /// A contact joins a topic.
+  #[serde(rename = "contact.topic.subscribed")]
+  ContactTopicSubscribed,
+  /// A contact leaves a topic.
+  #[serde(rename = "contact.topic.unsubscribed")]
+  ContactTopicUnsubscribed,
+  /// A campaign finishes.
+  #[serde(rename = "campaign.sent")]
+  CampaignSent,
+  /// An address goes on the suppression list.
+  #[serde(rename = "suppression.created")]
+  SuppressionCreated,
+  /// An address comes off the suppression list.
+  #[serde(rename = "suppression.deleted")]
+  SuppressionDeleted,
+  /// A domain becomes verified.
+  #[serde(rename = "domain.verified")]
+  DomainVerified,
+  /// A domain fails verification.
+  #[serde(rename = "domain.failed")]
+  DomainFailed,
   #[serde(other)]
   Unknown,
 }
