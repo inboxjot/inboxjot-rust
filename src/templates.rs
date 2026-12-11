@@ -1,9 +1,10 @@
 use reqwest::Method;
+use reqwest::header::{HeaderName, IF_MATCH};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::Inboxjot;
-use crate::client::NO_BODY;
+use crate::client::{IDEMPOTENCY_KEY, NO_BODY};
 use crate::error::Result;
 use crate::shared::{
   CreateVersion, DocumentVersion, DocumentVersionDetail, DocumentVersionPage,
@@ -62,8 +63,8 @@ impl<'a> Templates<'a> {
     template: &UpdateTemplate,
   ) -> Result<Template> {
     let path = ["v1", "templates", template_id];
-    let headers: Vec<(&str, &str)> =
-      [("idempotency-key", self.key()), ("if-match", self.if_match.as_deref())]
+    let headers: Vec<(HeaderName, &str)> =
+      [(IDEMPOTENCY_KEY, self.key()), (IF_MATCH, self.if_match.as_deref())]
         .into_iter()
         .filter_map(|(name, value)| Some((name, value?)))
         .collect();

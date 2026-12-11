@@ -3,7 +3,7 @@ use std::fmt::Write as _;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use reqwest::header::{
-  AUTHORIZATION, CONTENT_TYPE, HeaderMap, LOCATION, RETRY_AFTER, USER_AGENT,
+  AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderName, LOCATION, RETRY_AFTER, USER_AGENT,
 };
 use reqwest::redirect::Policy;
 use reqwest::{Method, Response, StatusCode, Url};
@@ -31,6 +31,7 @@ const DEFAULT_MAX_RETRIES: u32 = 2;
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(60);
 const NO_QUERY: Option<&()> = None;
 pub(crate) const NO_BODY: Option<&()> = None;
+pub(crate) const IDEMPOTENCY_KEY: HeaderName = HeaderName::from_static("idempotency-key");
 const SDK_USER_AGENT: &str = concat!("inboxjot-rust/", env!("CARGO_PKG_VERSION"));
 
 #[derive(Clone)]
@@ -149,22 +150,9 @@ impl Inboxjot {
     method: Method,
     segments: &[&str],
     body: Option<&(impl Serialize + ?Sized)>,
-    headers: &[(&'static str, &str)],
+    headers: &[(HeaderName, &str)],
   ) -> Result<T> {
-    let response = self
-      .execute(
-        &self.http,
-        method,
-        segments,
-        NO_QUERY,
-        body,
-        headers,
-        StatusCode::is_success,
-      )
-      .await?;
-    let bytes = response.bytes().await?;
-
-    Ok(serde_json::from_slice(&bytes)?)
+    self.request(method, segments, NO_QUERY, body, headers).await
   }
 
   pub(crate) async fn send_with_query<T: DeserializeOwned>(
@@ -175,16 +163,20 @@ impl Inboxjot {
     body: Option<&(impl Serialize + ?Sized)>,
     idempotency_key: Option<&str>,
   ) -> Result<T> {
+    let headers = idempotency_key.map(|key| (IDEMPOTENCY_KEY, key));
+    self.request(method, segments, query, body, headers.as_slice()).await
+  }
+
+  async fn request<T: DeserializeOwned>(
+    &self,
+    method: Method,
+    segments: &[&str],
+    query: Option<&(impl Serialize + ?Sized)>,
+    body: Option<&(impl Serialize + ?Sized)>,
+    headers: &[(HeaderName, &str)],
+  ) -> Result<T> {
     let response = self
-      .execute(
-        &self.http,
-        method,
-        segments,
-        query,
-        body,
-        idempotency_key.map(|key| ("idempotency-key", key)).as_slice(),
-        StatusCode::is_success,
-      )
+      .execute(&self.http, method, segments, query, body, headers, StatusCode::is_success)
       .await?;
     let bytes = response.bytes().await?;
 
@@ -225,14 +217,14 @@ impl Inboxjot {
     segments: &[&str],
     query: Option<&(impl Serialize + ?Sized)>,
     body: Option<&(impl Serialize + ?Sized)>,
-    headers: &[(&'static str, &str)],
+    headers: &[(HeaderName, &str)],
     is_done: fn(&StatusCode) -> bool,
   ) -> Result<Response> {
     let url = build_url(&self.base_url, segments)?;
     let body = body.map(serde_json::to_vec).transpose()?;
     let is_safe = method == Method::GET
       || method == Method::DELETE
-      || headers.iter().any(|(name, _)| *name == "idempotency-key");
+      || headers.iter().any(|(name, _)| name == IDEMPOTENCY_KEY);
 
     let mut attempt = 0;
     loop {
@@ -248,7 +240,7 @@ impl Inboxjot {
       }
 
       for (name, value) in headers {
-        request = request.header(*name, *value);
+        request = request.header(name, *value);
       }
 
       if let Some(body) = &body {
