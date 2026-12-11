@@ -1690,7 +1690,7 @@ fn decodes_webhooks() {
   assert_eq!(detail.avg_duration_ms, None);
   assert_eq!(detail.recent_deliveries[0].next_attempt_at, None);
 
-  let new_event = endpoint(&json!({ "events": ["domain.verified"], "status": "paused" }));
+  let new_event = endpoint(&json!({ "events": ["domain.deleted"], "status": "paused" }));
   let endpoint: inboxjot::WebhookEndpoint = serde_json::from_value(new_event).unwrap();
   assert_eq!(endpoint.events[0], inboxjot::WebhookEventType::Unknown);
   assert_eq!(endpoint.status, inboxjot::EndpointStatus::Unknown);

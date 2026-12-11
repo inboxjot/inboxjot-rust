@@ -9,6 +9,7 @@ use serde_json::{Map, Value};
 use sha2::Sha256;
 
 use crate::contacts::ContactStatus;
+use crate::domains::{DomainRecord, DomainStatus};
 use crate::emails::Tag;
 use crate::messages::{InboundAuthentication, InboundMessageStatus, InboundVerdict};
 
@@ -121,7 +122,7 @@ impl TryFrom<RawEvent> for WebhookEvent {
   }
 }
 
-const EVENT_TYPES: [&str; 15] = [
+const EVENT_TYPES: [&str; 24] = [
   "email.sent",
   "email.delivered",
   "email.opened",
@@ -137,6 +138,15 @@ const EVENT_TYPES: [&str; 15] = [
   "contact.deleted",
   "email.received",
   "email.held",
+  "contact.subscribed",
+  "contact.unsubscribed",
+  "contact.topic.subscribed",
+  "contact.topic.unsubscribed",
+  "campaign.sent",
+  "suppression.created",
+  "suppression.deleted",
+  "domain.verified",
+  "domain.failed",
 ];
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -177,6 +187,37 @@ pub enum WebhookEventData {
   /// Inboxjot held a received message as spam or a virus.
   #[serde(rename = "email.held")]
   EmailHeld(InboundEmailData),
+
+  /// A contact can get marketing email from a brand again.
+  #[serde(rename = "contact.subscribed")]
+  ContactSubscribed(ContactBrandData),
+  /// A contact stops getting marketing email from a brand.
+  #[serde(rename = "contact.unsubscribed")]
+  ContactUnsubscribed(ContactBrandData),
+  /// A contact joins a topic.
+  #[serde(rename = "contact.topic.subscribed")]
+  ContactTopicSubscribed(ContactTopicData),
+  /// A contact leaves a topic.
+  #[serde(rename = "contact.topic.unsubscribed")]
+  ContactTopicUnsubscribed(ContactTopicData),
+
+  /// A campaign finishes.
+  #[serde(rename = "campaign.sent")]
+  CampaignSent(CampaignSentData),
+
+  /// An address goes on the suppression list.
+  #[serde(rename = "suppression.created")]
+  SuppressionCreated(SuppressionEventData),
+  /// An address comes off the suppression list.
+  #[serde(rename = "suppression.deleted")]
+  SuppressionDeleted(SuppressionEventData),
+
+  /// A domain becomes verified.
+  #[serde(rename = "domain.verified")]
+  DomainVerified(DomainEventData),
+  /// A domain fails verification.
+  #[serde(rename = "domain.failed")]
+  DomainFailed(DomainEventData),
 
   #[serde(skip)]
   Unknown { kind: String, data: Value },
@@ -347,6 +388,159 @@ pub struct InboundAttachmentData {
   pub disposition: Option<String>,
 }
 
+/// The contact of a subscription event.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct ContactRefData {
+  /// The contact id.
+  pub contact_id: String,
+  /// The email address of the contact.
+  pub email: String,
+  /// Your own id for the contact.
+  pub user_id: Option<String>,
+}
+
+/// What caused a subscription change.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct ConsentCauseData {
+  /// Where the change came from.
+  pub source: ConsentSource,
+  /// The email that caused the change.
+  pub email_id: Option<String>,
+  /// The tags of the email that caused the change.
+  #[serde(default)]
+  pub tags: Vec<Tag>,
+}
+
+/// Where a subscription change came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ConsentSource {
+  /// The one-click unsubscribe button in the mail app.
+  OneClick,
+  /// The unsubscribe link in an email, or the preferences page.
+  Preferences,
+  /// A spam complaint about an email.
+  Complaint,
+  /// A subscribe form.
+  Form,
+  /// The confirmation link in a double opt-in email.
+  Confirmation,
+  /// A team member in the dashboard.
+  Dashboard,
+  /// A request with an API key, or a connected app such as the CLI.
+  Api,
+  /// An AI tool that uses the Inboxjot MCP server.
+  Mcp,
+  /// A contact import.
+  Import,
+  /// An automation step.
+  Automation,
+  #[serde(other)]
+  Unknown,
+}
+
+/// The data of a `contact.subscribed` or `contact.unsubscribed` event.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct ContactBrandData {
+  #[serde(flatten)]
+  pub contact: ContactRefData,
+  #[serde(flatten)]
+  pub cause: ConsentCauseData,
+  /// The brand whose status changed.
+  pub brand_id: String,
+}
+
+/// The data of a `contact.topic.subscribed` or `contact.topic.unsubscribed` event.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct ContactTopicData {
+  #[serde(flatten)]
+  pub contact: ContactRefData,
+  #[serde(flatten)]
+  pub cause: ConsentCauseData,
+  /// The topic that the contact joined or left.
+  pub topic_id: String,
+}
+
+/// The data of a `campaign.sent` event.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct CampaignSentData {
+  /// The campaign id.
+  pub campaign_id: String,
+  /// The campaign name.
+  pub name: String,
+  /// The topic the campaign went to.
+  pub topic_id: String,
+  /// The number of emails that Inboxjot queued.
+  pub queued_count: i32,
+  /// The number of contacts that Inboxjot skipped, such as suppressed addresses.
+  pub skipped_count: i32,
+  /// When the send started.
+  pub started_at: Option<String>,
+  /// When the send finished.
+  pub completed_at: String,
+}
+
+/// The data of a `suppression.created` or `suppression.deleted` event.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct SuppressionEventData {
+  /// The suppression id.
+  pub suppression_id: String,
+  /// The suppressed address.
+  pub email: String,
+  /// Why the address is suppressed.
+  pub reason: SuppressionReason,
+  /// Which email the suppression blocks.
+  pub scope: SuppressionScope,
+  /// When the suppression ends.
+  pub expires_at: Option<String>,
+  /// The email that caused the suppression.
+  pub email_id: Option<String>,
+  /// The tags of the email that caused the suppression.
+  #[serde(default)]
+  pub tags: Vec<Tag>,
+}
+
+/// Why an address is suppressed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum SuppressionReason {
+  Bounce,
+  Complaint,
+  Manual,
+  #[serde(other)]
+  Unknown,
+}
+
+/// Which email a suppression blocks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum SuppressionScope {
+  /// Every email.
+  All,
+  /// Marketing email only.
+  Marketing,
+  #[serde(other)]
+  Unknown,
+}
+
+/// The data of a `domain.verified` or `domain.failed` event.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct DomainEventData {
+  /// The domain id.
+  pub domain_id: String,
+  /// The domain name.
+  pub name: String,
+  /// The verification status of the domain.
+  pub status: DomainStatus,
+  /// The sending region.
+  pub region: String,
+  /// The DNS records and the status of each.
+  pub records: Vec<DomainRecord>,
+}
+
 #[cfg(test)]
 mod tests {
   use base64::Engine;
@@ -356,7 +550,10 @@ mod tests {
   use serde_json::json;
   use sha2::Sha256;
 
-  use super::{BounceType, EmailActor, Error, WebhookEventData, check_signature, verify};
+  use super::{
+    BounceType, ConsentSource, EmailActor, Error, SuppressionReason, SuppressionScope,
+    WebhookEventData, check_signature, verify,
+  };
 
   const SECRET: &str = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw";
   const ID: &str = "msg_p5jXN8AQM9LWM0D4loKWxJek";
@@ -623,11 +820,175 @@ mod tests {
     assert_eq!(parse("email.held"), WebhookEventData::EmailHeld(data));
   }
 
+  fn parse_event(kind: &str, data: serde_json::Value) -> WebhookEventData {
+    let body = json!({
+        "id": "evt_7",
+        "type": kind,
+        "created_at": "2026-10-17T09:30:00.000Z",
+        "data": data
+    })
+    .to_string();
+    let headers = build_signed_headers("evt_7", &body);
+
+    verify(SECRET, &headers, body.as_bytes()).unwrap().data
+  }
+
+  #[test]
+  fn parses_brand_subscription_events() {
+    let event = parse_event(
+      "contact.unsubscribed",
+      json!({
+          "contact_id": "con_1",
+          "email": "riti@example.com",
+          "user_id": null,
+          "brand_id": "brd_1",
+          "source": "one_click",
+          "email_id": "eml_1",
+          "tags": [{ "name": "campaign", "value": "spring" }]
+      }),
+    );
+    let WebhookEventData::ContactUnsubscribed(data) = event else {
+      panic!("expected contact.unsubscribed, got {event:?}");
+    };
+    assert_eq!(data.contact.contact_id, "con_1");
+    assert_eq!(data.contact.user_id, None);
+    assert_eq!(data.brand_id, "brd_1");
+    assert_eq!(data.cause.source, ConsentSource::OneClick);
+    assert_eq!(data.cause.email_id.as_deref(), Some("eml_1"));
+    assert_eq!(data.cause.tags[0].value, "spring");
+
+    let event = parse_event(
+      "contact.subscribed",
+      json!({
+          "contact_id": "con_1",
+          "email": "riti@example.com",
+          "user_id": "usr_1",
+          "brand_id": "brd_1",
+          "source": "carrier_pigeon"
+      }),
+    );
+    let WebhookEventData::ContactSubscribed(data) = event else {
+      panic!("expected contact.subscribed, got {event:?}");
+    };
+    assert_eq!(data.contact.user_id.as_deref(), Some("usr_1"));
+    assert_eq!(data.cause.source, ConsentSource::Unknown);
+    assert_eq!(data.cause.email_id, None);
+    assert!(data.cause.tags.is_empty());
+  }
+
+  #[test]
+  fn parses_topic_subscription_events() {
+    let parse = |kind: &str| {
+      parse_event(
+        kind,
+        json!({
+            "contact_id": "con_1",
+            "email": "riti@example.com",
+            "user_id": null,
+            "topic_id": "top_1",
+            "source": "preferences"
+        }),
+      )
+    };
+
+    let event = parse("contact.topic.subscribed");
+    let WebhookEventData::ContactTopicSubscribed(data) = event else {
+      panic!("expected contact.topic.subscribed, got {event:?}");
+    };
+    assert_eq!(data.topic_id, "top_1");
+    assert_eq!(data.cause.source, ConsentSource::Preferences);
+    assert_eq!(data.cause.email_id, None);
+
+    assert_eq!(
+      parse("contact.topic.unsubscribed"),
+      WebhookEventData::ContactTopicUnsubscribed(data)
+    );
+  }
+
+  #[test]
+  fn parses_a_campaign_sent_event() {
+    let event = parse_event(
+      "campaign.sent",
+      json!({
+          "campaign_id": "cmp_1",
+          "name": "Spring sale",
+          "topic_id": "top_1",
+          "queued_count": 1840,
+          "skipped_count": 12,
+          "started_at": null,
+          "completed_at": "2026-10-17T10:05:00.000Z"
+      }),
+    );
+
+    let WebhookEventData::CampaignSent(data) = event else {
+      panic!("expected campaign.sent, got {event:?}");
+    };
+    assert_eq!(data.queued_count, 1840);
+    assert_eq!(data.skipped_count, 12);
+    assert_eq!(data.started_at, None);
+  }
+
+  #[test]
+  fn parses_a_suppression_event() {
+    let event = parse_event(
+      "suppression.created",
+      json!({
+          "suppression_id": "sup_1",
+          "email": "riti@example.com",
+          "reason": "bounce",
+          "scope": "all",
+          "expires_at": null,
+          "email_id": "eml_1",
+          "tags": [{ "name": "flow", "value": "welcome" }]
+      }),
+    );
+    let WebhookEventData::SuppressionCreated(data) = event else {
+      panic!("expected suppression.created, got {event:?}");
+    };
+    assert_eq!(data.reason, SuppressionReason::Bounce);
+    assert_eq!(data.scope, SuppressionScope::All);
+    assert_eq!(data.email_id.as_deref(), Some("eml_1"));
+    assert_eq!(data.tags[0].name, "flow");
+  }
+
+  #[test]
+  fn parses_domain_events() {
+    let parse = |kind: &str| {
+      parse_event(
+        kind,
+        json!({
+            "domain_id": "dom_1",
+            "name": "send.acme.dev",
+            "status": "verified",
+            "region": "us-east-1",
+            "records": [{
+                "kind": "dkim",
+                "type": "TXT",
+                "name": "inboxjot._domainkey.send.acme.dev",
+                "value": "v=DKIM1; k=rsa; p=MIGfMA0",
+                "status": "verified"
+            }]
+        }),
+      )
+    };
+
+    let event = parse("domain.verified");
+    let WebhookEventData::DomainVerified(data) = event else {
+      panic!("expected domain.verified, got {event:?}");
+    };
+    assert_eq!(data.status, crate::DomainStatus::Verified);
+    assert_eq!(data.records[0].kind, crate::RecordKind::Dkim);
+    assert_eq!(data.records[0].record_type, "TXT");
+    assert_eq!(data.records[0].priority, None);
+
+    assert_eq!(parse("domain.failed"), WebhookEventData::DomainFailed(data));
+  }
+
   #[test]
   fn parses_an_unknown_event_type() {
     let body = json!({
         "id": "evt_3",
-        "type": "domain.verified",
+        "type": "domain.deleted",
         "created_at": "2026-10-10T09:00:00.000Z",
         "data": { "domain_id": "dom_1" }
     })
@@ -639,6 +1000,6 @@ mod tests {
     let WebhookEventData::Unknown { kind, .. } = event.data else {
       panic!("expected an unknown event, got {:?}", event.data);
     };
-    assert_eq!(kind, "domain.verified");
+    assert_eq!(kind, "domain.deleted");
   }
 }
