@@ -36,6 +36,24 @@ pub struct ListVersions {
   pub per_page: Option<u32>,
 }
 
+/// How an email's content is edited and sent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EmailEditor {
+  /// Editor blocks that stay editable in the dashboard.
+  Visual,
+  /// HTML sent as written.
+  Html,
+}
+
+/// Whether the plain text of an HTML email was written or made from the HTML.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TextMode {
+  Generated,
+  Custom,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VersionFilter {
