@@ -29,6 +29,7 @@ const DEFAULT_BASE_URL: &str = "https://api.inboxjot.com";
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
 const DEFAULT_MAX_RETRIES: u32 = 2;
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(60);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const NO_QUERY: Option<&()> = None;
 pub(crate) const NO_BODY: Option<&()> = None;
 pub(crate) const IDEMPOTENCY_KEY: HeaderName = HeaderName::from_static("idempotency-key");
@@ -353,7 +354,7 @@ impl InboxjotBuilder {
 
   pub fn build(self) -> Inboxjot {
     Inboxjot {
-      http: self.http.unwrap_or_default(),
+      http: self.http.unwrap_or_else(build_client),
       downloads: build_no_redirect_client().ok(),
       api_key: self.api_key,
       base_url: self.base_url,
@@ -363,8 +364,18 @@ impl InboxjotBuilder {
   }
 }
 
+fn build_client() -> reqwest::Client {
+  reqwest::Client::builder()
+    .connect_timeout(CONNECT_TIMEOUT)
+    .build()
+    .unwrap_or_default()
+}
+
 fn build_no_redirect_client() -> reqwest::Result<reqwest::Client> {
-  reqwest::Client::builder().redirect(Policy::none()).build()
+  reqwest::Client::builder()
+    .connect_timeout(CONNECT_TIMEOUT)
+    .redirect(Policy::none())
+    .build()
 }
 
 fn build_url(base_url: &str, segments: &[&str]) -> Result<String> {
