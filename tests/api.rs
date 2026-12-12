@@ -881,8 +881,10 @@ fn template() -> Value {
       "reply_to": null,
       "subject": "Welcome",
       "preheader": "",
+      "editor": "html",
       "html": "<p>Hi</p>",
       "text": "Hi",
+      "text_mode": "generated",
       "published_version_id": null,
       "has_unpublished_changes": true,
       "created_at": AT,
@@ -929,7 +931,9 @@ async fn maps_template_methods_to_routes() {
   let versions = inboxjot::ListVersions::default();
   let create = inboxjot::CreateTemplate {
     name: "Welcome".into(),
-    starter_id: Some("welcome".into()),
+    editor: Some(inboxjot::EmailEditor::Html),
+    html: Some("<p>Hi</p>".into()),
+    text: Some(None),
     ..Default::default()
   };
   let update = inboxjot::UpdateTemplate { reply_to: Some(None), ..Default::default() };
@@ -970,7 +974,10 @@ async fn maps_template_methods_to_routes() {
   );
 
   let requests = mock.requests();
-  assert_eq!(requests[1].json(), json!({ "name": "Welcome", "starter_id": "welcome" }));
+  assert_eq!(
+    requests[1].json(),
+    json!({ "name": "Welcome", "editor": "html", "html": "<p>Hi</p>", "text": null })
+  );
   assert_eq!(requests[3].json(), json!({ "reply_to": null }));
   assert_eq!(requests[3].header("if-match"), None);
   assert_eq!(requests[9].json(), json!({ "name": "Final" }));
@@ -1010,6 +1017,8 @@ fn decodes_templates() {
   let template: inboxjot::Template = serde_json::from_value(template()).unwrap();
   assert_eq!(template.published_version_id, None);
   assert!(template.has_unpublished_changes);
+  assert_eq!(template.editor, inboxjot::EmailEditor::Html);
+  assert_eq!(template.text_mode, inboxjot::TextMode::Generated);
   assert_eq!(template.etag, "\"v1\"");
 
   let page: inboxjot::TemplatePage = serde_json::from_value(template_page()).unwrap();

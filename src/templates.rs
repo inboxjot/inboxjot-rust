@@ -8,7 +8,7 @@ use crate::client::{IDEMPOTENCY_KEY, NO_BODY};
 use crate::error::Result;
 use crate::shared::{
   CreateVersion, DocumentVersion, DocumentVersionDetail, DocumentVersionPage,
-  ListVersions, SortDirection, StatusOk, UpdateVersion,
+  EmailEditor, ListVersions, SortDirection, StatusOk, TextMode, UpdateVersion,
 };
 
 #[derive(Clone, Debug)]
@@ -155,8 +155,15 @@ pub struct CreateTemplate {
   #[serde(skip_serializing_if = "Option::is_none")]
   pub preheader: Option<String>,
 
+  /// `Html` keeps [`CreateTemplate::html`] as written. Without it, the API turns the HTML
+  /// into editor blocks.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub editor: Option<EmailEditor>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub html: Option<String>,
+  /// The plain text part of an HTML template. `Some(None)` makes it from the HTML.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub text: Option<Option<String>>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub content: Option<Map<String, Value>>,
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -177,8 +184,14 @@ pub struct UpdateTemplate {
   #[serde(skip_serializing_if = "Option::is_none")]
   pub preheader: Option<String>,
 
+  /// Changes the editor. Without it, the template keeps its current editor.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub editor: Option<EmailEditor>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub html: Option<String>,
+  /// The plain text part of an HTML template. `Some(None)` makes it from the HTML.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub text: Option<Option<String>>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub content: Option<Map<String, Value>>,
 }
@@ -217,8 +230,10 @@ pub struct Template {
   pub reply_to: Option<String>,
   pub subject: String,
   pub preheader: String,
+  pub editor: EmailEditor,
   pub html: String,
   pub text: String,
+  pub text_mode: TextMode,
 
   pub published_version_id: Option<String>,
   pub has_unpublished_changes: bool,

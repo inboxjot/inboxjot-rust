@@ -66,8 +66,9 @@ pub use self::segments::{
 };
 pub use self::shared::{
   CreateVersion, DocumentVersion, DocumentVersionDetail, DocumentVersionEditor,
-  DocumentVersionEditorKind, DocumentVersionPage, DocumentVersionReason, ListVersions,
-  PageParams, SortDirection, StatusOk, UpdateVersion, VersionFilter,
+  DocumentVersionEditorKind, DocumentVersionPage, DocumentVersionReason, EmailEditor,
+  ListVersions, PageParams, SortDirection, StatusOk, TextMode, UpdateVersion,
+  VersionFilter,
 };
 pub use self::templates::{
   CreateTemplate, ListTemplates, Template, TemplateListItem, TemplatePage, TemplateSort,
