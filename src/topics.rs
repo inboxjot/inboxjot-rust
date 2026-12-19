@@ -106,6 +106,9 @@ pub struct UpdateTopic {
   pub sender_email: Option<Option<String>>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub redirect_url: Option<Option<String>>,
+  /// The brand that owns the topic. It cannot change after create.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub brand_id: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

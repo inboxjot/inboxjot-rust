@@ -62,6 +62,12 @@ impl<'a> Emails<'a> {
     self.client.send(Method::POST, &path, NO_BODY, self.key()).await
   }
 
+  /// Lists the events of an email, oldest first.
+  pub async fn list_events(&self, email_id: &str) -> Result<EmailEventList> {
+    let path = ["v1", "emails", email_id, "events"];
+    self.client.send(Method::GET, &path, NO_BODY, None).await
+  }
+
   pub async fn list_attachments(&self, email_id: &str) -> Result<AttachmentList> {
     let path = ["v1", "emails", email_id, "attachments"];
     self.client.send(Method::GET, &path, NO_BODY, None).await
@@ -240,6 +246,7 @@ pub enum EmailSource {
   Mcp,
   Campaign,
   Automation,
+  Forward,
   #[serde(other)]
   Unknown,
 }
@@ -323,4 +330,75 @@ pub struct Attachment {
   pub deleted_at: Option<String>,
   pub download_url: Option<String>,
   pub expires_at: Option<String>,
+}
+
+/// The events of an email.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct EmailEventList {
+  /// The events of the email, oldest first.
+  pub data: Vec<EmailEvent>,
+}
+
+/// One event of an email, such as a delivery, an open or a click.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct EmailEvent {
+  /// The event id.
+  pub event_id: String,
+  /// What occurred: `sent`, `delivered`, `delayed`, `opened`, `clicked`, `bounced`,
+  /// `soft_bounced`, `complained`, `rejected`, `failed` or `unsubscribed`.
+  #[serde(rename = "type")]
+  pub kind: String,
+  /// The recipient address of the event.
+  pub recipient: String,
+  /// When the event occurred.
+  pub occurred_at: String,
+
+  /// The user agent of an open or a click. Empty for other events.
+  pub user_agent: String,
+  /// The IP address of an open or a click. Empty for other events.
+  pub ip_address: String,
+  /// The email client, such as `Gmail`. Empty when it is not known.
+  pub client: String,
+  /// The browser, such as `Chrome`. Empty when it is not known.
+  pub browser: String,
+  /// The operating system, such as `macOS`. Empty when it is not known.
+  pub os: String,
+  /// The device type, such as `desktop` or `mobile`. Empty when it is not known.
+  pub device_type: String,
+  /// The device name. Empty when it is not known.
+  pub device: String,
+
+  /// The ISO country code of the IP address. Empty when it is not known.
+  pub country_code: String,
+  /// The country of the IP address. Empty when it is not known.
+  pub country: String,
+  /// The region of the IP address. Empty when it is not known.
+  pub region: String,
+  /// The city of the IP address. Empty when it is not known.
+  pub city: String,
+  /// The latitude of the IP address. `None` when it is not known.
+  pub latitude: Option<f64>,
+  /// The longitude of the IP address. `None` when it is not known.
+  pub longitude: Option<f64>,
+
+  /// The link of a click. Empty for other events.
+  pub link: String,
+  /// The bounce type from the mail server, such as `Permanent`. Empty for other
+  /// events.
+  pub bounce_type: String,
+  /// The bounce subtype from the mail server, such as `General`. Empty for other
+  /// events.
+  pub bounce_sub: String,
+  /// The SMTP response of the receiving server for a delivery. Empty for other
+  /// events.
+  pub smtp_response: String,
+  /// The IP address of the receiving server for a delivery. Empty for other events.
+  pub remote_mta_ip: String,
+  /// How long the delivery took, in milliseconds. `0` for other events.
+  pub processing_time_ms: u64,
+  /// The diagnostic code of the receiving server for a bounce. Empty for other
+  /// events.
+  pub diagnostic_code: String,
+  /// Why the send failed. Empty for other events.
+  pub error_message: String,
 }

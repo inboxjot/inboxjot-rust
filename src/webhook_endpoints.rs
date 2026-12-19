@@ -5,6 +5,7 @@ use crate::Inboxjot;
 use crate::client::NO_BODY;
 use crate::error::Result;
 use crate::shared::{PageParams, StatusOk};
+use crate::webhook_deliveries::QueuedWebhookDelivery;
 
 #[derive(Clone, Debug)]
 pub struct Webhooks<'a> {
@@ -61,6 +62,28 @@ impl<'a> Webhooks<'a> {
   pub async fn delete(&self, endpoint_id: &str) -> Result<StatusOk> {
     let path = ["v1", "webhooks", endpoint_id];
     self.client.send(Method::DELETE, &path, NO_BODY, self.key()).await
+  }
+
+  /// Gets the signing secret of a webhook.
+  pub async fn get_secret(&self, endpoint_id: &str) -> Result<WebhookSecret> {
+    let path = ["v1", "webhooks", endpoint_id, "secret"];
+    self.client.send(Method::GET, &path, NO_BODY, None).await
+  }
+
+  /// Replaces the signing secret of a webhook. The old secret stops working at once.
+  ///
+  /// This call sends no `Idempotency-Key` header, because the response holds a
+  /// secret.
+  pub async fn rotate_secret(&self, endpoint_id: &str) -> Result<WebhookSecret> {
+    let path = ["v1", "webhooks", endpoint_id, "secret"];
+    self.client.send(Method::POST, &path, NO_BODY, None).await
+  }
+
+  /// Queues a test event for a webhook. It goes out also when the webhook is
+  /// disabled.
+  pub async fn send_test(&self, endpoint_id: &str) -> Result<QueuedWebhookDelivery> {
+    let path = ["v1", "webhooks", endpoint_id, "test"];
+    self.client.send(Method::POST, &path, NO_BODY, self.key()).await
   }
 
   fn key(&self) -> Option<&str> {
@@ -244,4 +267,12 @@ pub struct WebhookEndpointPage {
   pub data: Vec<WebhookEndpointListItem>,
   pub next_cursor: Option<String>,
   pub prev_cursor: Option<String>,
+}
+
+/// The signing secret of a webhook.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct WebhookSecret {
+  /// The signing secret, starting with `whsec_`. Use it to check the
+  /// `webhook-signature` header.
+  pub secret: String,
 }

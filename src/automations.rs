@@ -76,9 +76,9 @@ pub struct ListAutomations {
   #[serde(skip_serializing_if = "Option::is_none")]
   pub status: Option<String>,
 
-  /// The field to sort by. The API default is `updated`.
+  /// `updated`, `name` or `entered`. The API default is `updated`.
   #[serde(skip_serializing_if = "Option::is_none")]
-  pub sort: Option<AutomationSort>,
+  pub sort: Option<String>,
   /// The sort direction. The API default is `desc`.
   #[serde(skip_serializing_if = "Option::is_none")]
   pub direction: Option<SortDirection>,
@@ -92,18 +92,6 @@ pub struct ListAutomations {
   /// How many automations to return, from 1 to 100. The API default is 50.
   #[serde(skip_serializing_if = "Option::is_none")]
   pub per_page: Option<u32>,
-}
-
-/// The field that [`Automations::list`] sorts by.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AutomationSort {
-  /// When the automation last changed.
-  Updated,
-  /// The automation name.
-  Name,
-  /// How many runs started.
-  Entered,
 }
 
 /// The new status of [`Automations::update_status`].

@@ -91,8 +91,14 @@ pub struct DocumentVersionDetail {
   pub reply_to: Option<String>,
   pub subject: String,
   pub preheader: String,
+  /// `Visual` when the version is editor blocks, or `Html` when its HTML is kept as
+  /// written.
+  pub editor: EmailEditor,
   pub html: String,
   pub text: String,
+  /// `Custom` when the plain text of an HTML email was written, otherwise
+  /// `Generated`.
+  pub text_mode: TextMode,
   pub content: Value,
 
   pub created_at: String,
