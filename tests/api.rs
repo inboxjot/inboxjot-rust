@@ -2419,11 +2419,65 @@ fn api_key_detail() -> Value {
   })
 }
 
+fn created_api_key() -> Value {
+  json!({
+      "id": "api_1",
+      "workspace_id": "ws_1",
+      "creator_id": "usr_1",
+      "name": "Browser",
+      "prefix": "ibx",
+      "short_token": "Q2pX7aN4",
+      "long_token": "MfKQ9r1GKG3tZ8vQ2pX7aN4b",
+      "status": "active",
+      "permission": "tracking",
+      "scopes": [],
+      "domain_id": null,
+      "ip_allowlist": [],
+      "allowed_events": ["signed_up"],
+      "signing_secret": "sig_abc",
+      "expires_at": AT,
+      "previous_short_token": null,
+      "previous_long_token": null,
+      "previous_expires_at": null,
+      "last_used_at": null,
+      "created_at": AT,
+      "updated_at": AT
+  })
+}
+
+fn rolled_api_key() -> Value {
+  json!({
+      "id": "api_1",
+      "name": "Browser",
+      "prefix": "ibx",
+      "short_token": "Hk3Lm9Qz",
+      "previous_expires_at": AT,
+      "long_token": "Vb7Rt2Wq5Xn8Ys1Za4Pc6Md0",
+      "signing_secret": null
+  })
+}
+
 #[tokio::test]
 async fn maps_api_key_methods_to_routes() {
-  let mock = start_mock(replies(vec![api_key_page(), api_key_detail()])).await;
+  let mock = start_mock(replies(vec![
+    api_key_page(),
+    api_key_detail(),
+    created_api_key(),
+    rolled_api_key(),
+    status_ok(),
+  ]))
+  .await;
 
   let client = mock.client();
+  let api_keys = client.api_keys().idempotency_key("k1");
+  let create = inboxjot::CreateApiKey {
+    name: "CI".into(),
+    permission: Some(inboxjot::ApiKeyPermission::Custom),
+    scopes: Some(vec![inboxjot::ApiKeyScope::EmailsWrite]),
+    expires_in: Some("90d".into()),
+    ..Default::default()
+  };
+  let roll = inboxjot::RollApiKey { old_key_expires_in: Some("1h".into()) };
   let params = inboxjot::ListApiKeys {
     query: Some("prod".into()),
     after: Some("c1".into()),
@@ -2435,14 +2489,36 @@ async fn maps_api_key_methods_to_routes() {
   assert_eq!(page.total, 3);
   let detail = client.api_keys().get("api_1").await.unwrap();
   assert_eq!(detail.recent_emails[0].id, "eml_1");
+  api_keys.create(&create).await.unwrap();
+  api_keys.roll("api_1", &roll).await.unwrap();
+  api_keys.delete("api_1").await.unwrap();
 
   assert_routes(
     &mock,
     &[
       ("GET", "/v1/api-keys?query=prod&after=c1&before=c0&per_page=10"),
       ("GET", "/v1/api-keys/api_1"),
+      ("POST", "/v1/api-keys"),
+      ("POST", "/v1/api-keys/api_1/roll"),
+      ("DELETE", "/v1/api-keys/api_1"),
     ],
   );
+
+  let requests = mock.requests();
+  assert_eq!(
+    requests[2].json(),
+    json!({
+        "name": "CI",
+        "permission": "custom",
+        "scopes": ["emails:write"],
+        "expires_in": "90d"
+    })
+  );
+  assert_eq!(requests[2].header("idempotency-key"), None);
+  assert_eq!(requests[3].json(), json!({ "old_key_expires_in": "1h" }));
+  assert_eq!(requests[3].header("idempotency-key"), None);
+  assert_eq!(requests[4].header("idempotency-key"), Some("k1"));
+  assert_eq!(requests[4].body, "");
 }
 
 #[test]
@@ -2471,6 +2547,20 @@ fn decodes_api_keys() {
   assert_eq!(detail.requests_per_second, 10);
   assert_eq!(detail.recent_emails[0].status, inboxjot::EmailStatus::Delivered);
   assert_eq!(detail.recent_requests[0].duration_ms, 48);
+
+  let created: inboxjot::CreatedApiKey =
+    serde_json::from_value(created_api_key()).unwrap();
+  assert_eq!(created.long_token, "MfKQ9r1GKG3tZ8vQ2pX7aN4b");
+  assert_eq!(created.signing_secret.as_deref(), Some("sig_abc"));
+  assert_eq!(created.permission, inboxjot::ApiKeyPermission::Tracking);
+  assert_eq!(created.allowed_events, ["signed_up"]);
+  assert_eq!(created.previous_long_token, None);
+
+  let rolled: inboxjot::RolledApiKey = serde_json::from_value(rolled_api_key()).unwrap();
+  assert_eq!(rolled.short_token, "Hk3Lm9Qz");
+  assert_eq!(rolled.long_token, "Vb7Rt2Wq5Xn8Ys1Za4Pc6Md0");
+  assert_eq!(rolled.signing_secret, None);
+  assert_eq!(rolled.previous_expires_at.as_deref(), Some(AT));
 
   let mut new_values = api_key_page();
   new_values["data"][0]["status"] = json!("revoked");

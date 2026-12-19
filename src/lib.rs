@@ -30,7 +30,8 @@ pub mod webhooks;
 
 pub use self::api_keys::{
   ApiKeyDetail, ApiKeyListItem, ApiKeyPage, ApiKeyPermission, ApiKeyRecentEmail,
-  ApiKeyRecentRequest, ApiKeyScope, ApiKeyStatus, ApiKeys, ListApiKeys,
+  ApiKeyRecentRequest, ApiKeyScope, ApiKeyStatus, ApiKeys, CreateApiKey, CreatedApiKey,
+  ListApiKeys, RollApiKey, RolledApiKey,
 };
 pub use self::automations::{
   AutomationCheckPath, AutomationCondition, AutomationConditions, AutomationDetail,
