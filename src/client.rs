@@ -445,6 +445,11 @@ mod tests {
       "http://x/v1/contacts/ada%2Bnews@acme.dev"
     );
 
+    assert_eq!(
+      build_url("http://x", &["v1", "templates", "welcome-email_v1.2"]).unwrap(),
+      "http://x/v1/templates/welcome-email_v1.2"
+    );
+
     assert_eq!(build_url("http://x", &["v1", "a/b c"]).unwrap(), "http://x/v1/a%2Fb%20c");
     assert_eq!(
       build_url("http://x", &["v1", "messages", "%2e%2e", "raw"]).unwrap(),

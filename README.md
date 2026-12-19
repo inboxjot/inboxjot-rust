@@ -51,7 +51,7 @@ client.templates().publish("tpl_...").await?;
 client.segments().add_members("seg_...", &SegmentMembers { contact_ids: vec!["con_...".into()] }).await?;
 ```
 
-Every method takes path ids first, then one params struct by reference. `contacts().get`, `update` and `delete` take a contact id or the contact's email. In update structs, `None` leaves a field as it is and `Some(None)` clears it.
+Every method takes path ids first, then one params struct by reference. `contacts().get`, `update` and `delete` take a contact id or the contact's email. Templates, topics and segments take an id or an alias, such as `welcome-email`. In update structs, `None` leaves a field as it is and `Some(None)` clears it.
 
 An image that is already online goes straight into the content as `<img src="https://…">`. To host a PNG, JPEG or GIF of up to 5 MB on Inboxjot, upload it:
 
