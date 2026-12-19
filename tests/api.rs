@@ -877,6 +877,7 @@ fn template() -> Value {
   json!({
       "id": "tpl_1",
       "name": "Welcome",
+      "alias": "welcome-email",
       "from": "Acme <hi@acme.dev>",
       "reply_to": null,
       "subject": "Welcome",
@@ -897,6 +898,7 @@ fn template_page() -> Value {
   let item = json!({
       "id": "tpl_1",
       "name": "Welcome",
+      "alias": "welcome-email",
       "from": "Acme <hi@acme.dev>",
       "subject": "Welcome",
       "preheader": "",
@@ -931,6 +933,7 @@ async fn maps_template_methods_to_routes() {
   let versions = inboxjot::ListVersions::default();
   let create = inboxjot::CreateTemplate {
     name: "Welcome".into(),
+    alias: Some("welcome-email".into()),
     editor: Some(inboxjot::EmailEditor::Html),
     html: Some("<p>Hi</p>".into()),
     text: Some(None),
@@ -944,7 +947,7 @@ async fn maps_template_methods_to_routes() {
 
   templates.list(&params).await.unwrap();
   templates.create(&create).await.unwrap();
-  templates.get("tpl_1").await.unwrap();
+  templates.get("welcome-email").await.unwrap();
   templates.update("tpl_1", &update).await.unwrap();
   templates.delete("tpl_1").await.unwrap();
   templates.publish("tpl_1").await.unwrap();
@@ -961,7 +964,7 @@ async fn maps_template_methods_to_routes() {
     &[
       ("GET", "/v1/templates?sort=updated"),
       ("POST", "/v1/templates"),
-      ("GET", "/v1/templates/tpl_1"),
+      ("GET", "/v1/templates/welcome-email"),
       ("PATCH", "/v1/templates/tpl_1"),
       ("DELETE", "/v1/templates/tpl_1"),
       ("POST", "/v1/templates/tpl_1/publish"),
@@ -976,7 +979,13 @@ async fn maps_template_methods_to_routes() {
   let requests = mock.requests();
   assert_eq!(
     requests[1].json(),
-    json!({ "name": "Welcome", "editor": "html", "html": "<p>Hi</p>", "text": null })
+    json!({
+      "name": "Welcome",
+      "alias": "welcome-email",
+      "editor": "html",
+      "html": "<p>Hi</p>",
+      "text": null
+    })
   );
   assert_eq!(requests[3].json(), json!({ "reply_to": null }));
   assert_eq!(requests[3].header("if-match"), None);
@@ -1016,6 +1025,7 @@ async fn sends_if_match_and_does_not_retry_a_stale_update() {
 fn decodes_templates() {
   let template: inboxjot::Template = serde_json::from_value(template()).unwrap();
   assert_eq!(template.published_version_id, None);
+  assert_eq!(template.alias.as_deref(), Some("welcome-email"));
   assert!(template.has_unpublished_changes);
   assert_eq!(template.editor, inboxjot::EmailEditor::Html);
   assert_eq!(template.text_mode, inboxjot::TextMode::Generated);
@@ -1023,6 +1033,7 @@ fn decodes_templates() {
 
   let page: inboxjot::TemplatePage = serde_json::from_value(template_page()).unwrap();
   assert_eq!(page.data[0].stats.sent, 10);
+  assert_eq!(page.data[0].alias.as_deref(), Some("welcome-email"));
   assert_eq!(page.data[0].used_in.first, None);
 }
 
@@ -1302,6 +1313,7 @@ fn segment() -> Value {
   json!({
       "id": "seg_1",
       "name": "Active",
+      "alias": "active",
       "description": null,
       "type": "dynamic",
       "conditions": {
@@ -1327,6 +1339,7 @@ fn segment_page() -> Value {
   let item = json!({
       "id": "seg_1",
       "name": "Beta",
+      "alias": "beta",
       "description": null,
       "type": "static",
       "contact_count": 12,
@@ -1376,6 +1389,7 @@ async fn maps_segment_methods_to_routes() {
   let create = inboxjot::CreateSegment {
     name: "Active".into(),
     kind: inboxjot::SegmentType::Dynamic,
+    alias: Some("active".into()),
     conditions: Some(inboxjot::SegmentConditions {
       matching: inboxjot::SegmentMatch::Any,
       rules: vec![inboxjot::SegmentRule {
@@ -1419,6 +1433,7 @@ async fn maps_segment_methods_to_routes() {
     json!({
         "name": "Active",
         "type": "dynamic",
+        "alias": "active",
         "conditions": {
             "match": "any",
             "rules": [{ "field": "email", "operator": "is_set" }]
@@ -1436,6 +1451,7 @@ fn decodes_segments() {
   let segment: inboxjot::Segment = serde_json::from_value(segment()).unwrap();
   assert_eq!(segment.kind, inboxjot::SegmentType::Dynamic);
   assert_eq!(segment.contact_count, None);
+  assert_eq!(segment.alias.as_deref(), Some("active"));
 
   let conditions = segment.conditions.unwrap();
   assert_eq!(conditions.matching, inboxjot::SegmentMatch::All);
@@ -1446,6 +1462,7 @@ fn decodes_segments() {
   let page: inboxjot::SegmentPage = serde_json::from_value(segment_page()).unwrap();
   assert_eq!(page.data[0].kind, inboxjot::SegmentType::Static);
   assert_eq!(page.data[0].contact_count, Some(12));
+  assert_eq!(page.data[0].alias.as_deref(), Some("beta"));
 
   let members: inboxjot::SegmentMemberPage =
     serde_json::from_value(segment_member_page()).unwrap();
@@ -1456,6 +1473,7 @@ fn topic() -> Value {
   json!({
       "id": "top_1",
       "name": "Product updates",
+      "alias": "product-updates",
       "description": null,
       "default_subscribed": true,
       "visibility": "public",
@@ -1485,6 +1503,7 @@ async fn maps_topic_methods_to_routes() {
   let params = inboxjot::PageParams::default();
   let create = inboxjot::CreateTopic {
     name: "News".into(),
+    alias: Some("news".into()),
     visibility: Some(inboxjot::TopicVisibility::Private),
     brand_id: Some("brd_1".into()),
     ..Default::default()
@@ -1511,7 +1530,12 @@ async fn maps_topic_methods_to_routes() {
   let requests = mock.requests();
   assert_eq!(
     requests[1].json(),
-    json!({ "name": "News", "visibility": "private", "brand_id": "brd_1" })
+    json!({
+      "name": "News",
+      "alias": "news",
+      "visibility": "private",
+      "brand_id": "brd_1"
+    })
   );
   assert_eq!(requests[3].json(), json!({ "sender_name": null }));
 }
@@ -1523,6 +1547,7 @@ fn decodes_topics() {
 
   assert_eq!(topic.visibility, inboxjot::TopicVisibility::Public);
   assert_eq!(topic.sender_email, None);
+  assert_eq!(topic.alias.as_deref(), Some("product-updates"));
   assert_eq!(topic.counts.unsubscribed, 2);
 }
 
@@ -1703,6 +1728,18 @@ fn decodes_webhooks() {
   let endpoint: inboxjot::WebhookEndpoint = serde_json::from_value(new_event).unwrap();
   assert_eq!(endpoint.events[0], inboxjot::WebhookEventType::Unknown);
   assert_eq!(endpoint.status, inboxjot::EndpointStatus::Unknown);
+}
+
+#[test]
+fn clears_an_alias_with_null() {
+  let template = inboxjot::UpdateTemplate { alias: Some(None), ..Default::default() };
+  let topic = inboxjot::UpdateTopic { alias: Some(None), ..Default::default() };
+  let segment = inboxjot::UpdateSegment { alias: Some(None), ..Default::default() };
+
+  let cleared = json!({ "alias": null });
+  assert_eq!(serde_json::to_value(&template).unwrap(), cleared);
+  assert_eq!(serde_json::to_value(&topic).unwrap(), cleared);
+  assert_eq!(serde_json::to_value(&segment).unwrap(), cleared);
 }
 
 #[test]

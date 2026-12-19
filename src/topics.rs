@@ -60,6 +60,8 @@ pub struct CreateTopic {
   pub name: String,
 
   #[serde(skip_serializing_if = "Option::is_none")]
+  pub alias: Option<String>,
+  #[serde(skip_serializing_if = "Option::is_none")]
   pub description: Option<String>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub default_subscribed: Option<bool>,
@@ -85,6 +87,8 @@ pub struct CreateTopic {
 pub struct UpdateTopic {
   #[serde(skip_serializing_if = "Option::is_none")]
   pub name: Option<String>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub alias: Option<Option<String>>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub description: Option<Option<String>>,
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -119,6 +123,7 @@ pub struct Topic {
   pub id: String,
   pub brand_id: Option<String>,
   pub name: String,
+  pub alias: Option<String>,
   pub description: Option<String>,
   pub default_subscribed: bool,
   pub visibility: TopicVisibility,

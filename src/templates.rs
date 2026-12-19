@@ -147,6 +147,8 @@ pub struct CreateTemplate {
   pub name: String,
 
   #[serde(skip_serializing_if = "Option::is_none")]
+  pub alias: Option<String>,
+  #[serde(skip_serializing_if = "Option::is_none")]
   pub from: Option<String>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub reply_to: Option<Option<String>>,
@@ -175,6 +177,8 @@ pub struct CreateTemplate {
 pub struct UpdateTemplate {
   #[serde(skip_serializing_if = "Option::is_none")]
   pub name: Option<String>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub alias: Option<Option<String>>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub from: Option<String>,
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -225,6 +229,7 @@ pub enum TemplateSort {
 pub struct Template {
   pub id: String,
   pub name: String,
+  pub alias: Option<String>,
 
   pub from: String,
   pub reply_to: Option<String>,
@@ -248,6 +253,7 @@ pub struct Template {
 pub struct TemplateListItem {
   pub id: String,
   pub name: String,
+  pub alias: Option<String>,
 
   pub from: String,
   pub subject: String,

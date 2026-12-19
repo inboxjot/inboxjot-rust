@@ -109,6 +109,8 @@ pub struct CreateSegment {
   pub kind: SegmentType,
 
   #[serde(skip_serializing_if = "Option::is_none")]
+  pub alias: Option<String>,
+  #[serde(skip_serializing_if = "Option::is_none")]
   pub description: Option<String>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub conditions: Option<SegmentConditions>,
@@ -119,6 +121,8 @@ pub struct CreateSegment {
 pub struct UpdateSegment {
   #[serde(skip_serializing_if = "Option::is_none")]
   pub name: Option<String>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub alias: Option<Option<String>>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub description: Option<Option<String>>,
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -234,6 +238,7 @@ pub struct ListSegmentMembers {
 pub struct Segment {
   pub id: String,
   pub name: String,
+  pub alias: Option<String>,
   pub description: Option<String>,
   #[serde(rename = "type")]
   pub kind: SegmentType,
@@ -248,6 +253,7 @@ pub struct Segment {
 pub struct SegmentListItem {
   pub id: String,
   pub name: String,
+  pub alias: Option<String>,
   pub description: Option<String>,
   #[serde(rename = "type")]
   pub kind: SegmentType,
