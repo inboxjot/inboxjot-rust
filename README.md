@@ -59,6 +59,10 @@ client.exports().create(&CreateExport::Contacts(ContactExportFilters::default())
 client.stats().get(&GetStats { from: "2026-10-01".into(), to: "2026-10-31".into(), ..Default::default() }).await?;
 client.logs().list(&ListLogs { outcome: Some(LogOutcome::Failed), ..Default::default() }).await?;
 client.webhook_deliveries().replay("whd_...").await?;
+
+let key = client.api_keys().create(&CreateApiKey { name: "Production".into(), permission: Some(ApiKeyPermission::Sending), ..Default::default() }).await?;
+client.api_keys().roll(&key.id, &RollApiKey { old_key_expires_in: Some("24h".into()) }).await?;
+client.api_keys().delete(&key.id).await?;
 ```
 
 Every method takes path ids first, then one params struct by reference. `contacts().get`, `update`, `delete` and `list_events` take a contact id or the contact's email. Templates, topics and segments take an id or an alias, such as `welcome-email`. In update structs, `None` leaves a field as it is and `Some(None)` clears it.
@@ -74,7 +78,7 @@ let image = client
 
 `upload` runs three steps. To run them yourself, call `images().create_upload_url` for a signed URL, `PUT` the file to it, then call `images().add` with the key.
 
-`campaigns()` also has `pause`, `resume` and `get_ab_test`. `CampaignInput` also takes `editor` and `text` for an HTML email, `ab_test` to add or change Variant B, and `utm` for the UTM parameters of its links; `Some(None)` removes the test or turns the UTM parameters off. `SendCampaign` also takes `send_in_contact_time_zone` with `time_zone`, `gradual` to send to more of the audience each day, and `ab_test` to change the A/B test settings. The version methods of a campaign work on the campaign itself; `campaigns().variant(CampaignVariant::B)` points them at Variant B of its A/B test. `emails().list_events` reads the deliveries, opens and clicks of one email. `webhooks()` also has `get_secret`, `rotate_secret` and `send_test`. `api_keys()` has `list` and `get`; create, roll and delete a key in the dashboard.
+`campaigns()` also has `pause`, `resume` and `get_ab_test`. `CampaignInput` also takes `editor` and `text` for an HTML email, `ab_test` to add or change Variant B, and `utm` for the UTM parameters of its links; `Some(None)` removes the test or turns the UTM parameters off. `SendCampaign` also takes `send_in_contact_time_zone` with `time_zone`, `gradual` to send to more of the audience each day, and `ab_test` to change the A/B test settings. The version methods of a campaign work on the campaign itself; `campaigns().variant(CampaignVariant::B)` points them at Variant B of its A/B test. `emails().list_events` reads the deliveries, opens and clicks of one email. `webhooks()` also has `get_secret`, `rotate_secret` and `send_test`. `api_keys()` has `list`, `get`, `create`, `roll` and `delete`; only a full API key can create, roll or delete a key. `create` and `roll` return the secret `long_token` once, so store it then.
 
 To import contacts from a CSV file, call `contact_imports().create_upload_url` for a signed URL, `PUT` the file to it, then call `contact_imports().create` with the key and the column mapping. `contact_imports().get` returns the progress.
 
@@ -133,7 +137,7 @@ Set an idempotency key on the resource before the call:
 client.emails().idempotency_key(format!("welcome-{user_id}")).send(&email).await?;
 ```
 
-The client retries with exponential backoff and honors `Retry-After`. A `429` always retries. A `5xx`, a timeout or a network error retries only for a `GET`, a `DELETE` or a request with an idempotency key, so an email is never sent twice. A `Retry-After` over 60 seconds, such as the daily sending limit, goes straight to the caller. `images().upload` returns `Error::UnsupportedIdempotencyKey` for a key, because each attempt gets a new upload URL. `webhooks().rotate_secret` sends no key, because its response holds a secret.
+The client retries with exponential backoff and honors `Retry-After`. A `429` always retries. A `5xx`, a timeout or a network error retries only for a `GET`, a `DELETE` or a request with an idempotency key, so an email is never sent twice. A `Retry-After` over 60 seconds, such as the daily sending limit, goes straight to the caller. `images().upload` returns `Error::UnsupportedIdempotencyKey` for a key, because each attempt gets a new upload URL. `webhooks().rotate_secret`, `api_keys().create` and `api_keys().roll` send no key, because their responses hold a secret.
 
 ### Errors
 
