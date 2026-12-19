@@ -51,7 +51,7 @@ impl<'a> Inboxes<'a> {
     self.client.send(Method::PATCH, &path, Some(inbox), self.key()).await
   }
 
-  /// Deletes an inbox. Its messages stay.
+  /// Deletes an inbox and its messages.
   pub async fn delete(&self, inbox_id: &str) -> Result<StatusOk> {
     let path = ["v1", "inboxes", inbox_id];
     self.client.send(Method::DELETE, &path, NO_BODY, self.key()).await
