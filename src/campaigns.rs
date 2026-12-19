@@ -130,7 +130,7 @@ impl<'a> Campaigns<'a> {
     params: &ListVersions,
   ) -> Result<DocumentVersionPage> {
     let path = ["v1", "campaigns", campaign_id, "versions"];
-    let query = ListVariantVersions { variant: self.variant, params };
+    let query = self.version_query(Some(params));
     self
       .client
       .send_with_query(Method::GET, &path, Some(&query), NO_BODY, None)
@@ -143,7 +143,7 @@ impl<'a> Campaigns<'a> {
     version: &CreateVersion,
   ) -> Result<DocumentVersion> {
     let path = ["v1", "campaigns", campaign_id, "versions"];
-    let query = self.variant_query();
+    let query = self.version_query(None);
     self
       .client
       .send_with_query(Method::POST, &path, Some(&query), Some(version), self.key())
@@ -156,7 +156,7 @@ impl<'a> Campaigns<'a> {
     version_id: &str,
   ) -> Result<DocumentVersionDetail> {
     let path = ["v1", "campaigns", campaign_id, "versions", version_id];
-    let query = self.variant_query();
+    let query = self.version_query(None);
     self
       .client
       .send_with_query(Method::GET, &path, Some(&query), NO_BODY, None)
@@ -170,7 +170,7 @@ impl<'a> Campaigns<'a> {
     version: &UpdateVersion,
   ) -> Result<DocumentVersion> {
     let path = ["v1", "campaigns", campaign_id, "versions", version_id];
-    let query = self.variant_query();
+    let query = self.version_query(None);
     self
       .client
       .send_with_query(Method::PATCH, &path, Some(&query), Some(version), self.key())
@@ -183,7 +183,7 @@ impl<'a> Campaigns<'a> {
     version_id: &str,
   ) -> Result<Campaign> {
     let path = ["v1", "campaigns", campaign_id, "versions", version_id, "restore"];
-    let query = self.variant_query();
+    let query = self.version_query(None);
     self
       .client
       .send_with_query(Method::POST, &path, Some(&query), NO_BODY, self.key())
@@ -194,23 +194,17 @@ impl<'a> Campaigns<'a> {
     self.idempotency_key.as_deref()
   }
 
-  fn variant_query(&self) -> VariantQuery {
-    VariantQuery { variant: self.variant }
+  fn version_query<'p>(&self, params: Option<&'p ListVersions>) -> VersionQuery<'p> {
+    VersionQuery { variant: self.variant, params }
   }
 }
 
 #[derive(Serialize)]
-struct VariantQuery {
-  #[serde(skip_serializing_if = "Option::is_none")]
-  variant: Option<CampaignVariant>,
-}
-
-#[derive(Serialize)]
-struct ListVariantVersions<'a> {
+struct VersionQuery<'a> {
   #[serde(skip_serializing_if = "Option::is_none")]
   variant: Option<CampaignVariant>,
   #[serde(flatten)]
-  params: &'a ListVersions,
+  params: Option<&'a ListVersions>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
