@@ -149,6 +149,20 @@ pub struct SendCampaign {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct SendTestCampaign {
   pub to: Vec<String>,
+  /// `A` sends the campaign itself, and `B` sends Variant B of its A/B test. The API
+  /// default is `A`.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub variant: Option<CampaignVariant>,
+}
+
+/// The side of an A/B test that [`Campaigns::send_test`] sends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CampaignVariant {
+  /// The campaign itself.
+  A,
+  /// Variant B of the A/B test.
+  B,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]

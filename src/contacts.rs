@@ -58,6 +58,19 @@ impl<'a> Contacts<'a> {
     self.client.send(Method::DELETE, &path, NO_BODY, self.key()).await
   }
 
+  /// Lists the events of a contact, newest first.
+  pub async fn list_events(
+    &self,
+    contact_id_or_email: &str,
+    params: &ListContactEvents,
+  ) -> Result<ContactEventPage> {
+    let path = ["v1", "contacts", contact_id_or_email, "events"];
+    self
+      .client
+      .send_with_query(Method::GET, &path, Some(params), NO_BODY, None)
+      .await
+  }
+
   pub async fn erase(&self, erasure: &EraseContact) -> Result<QueuedErasure> {
     let path = ["v1", "contacts", "erase"];
     self.client.send(Method::POST, &path, Some(erasure), self.key()).await
@@ -307,4 +320,49 @@ pub struct LastActivity {
   #[serde(rename = "type")]
   pub kind: String,
   pub at: String,
+}
+
+/// The filter and the page of [`Contacts::list_events`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct ListContactEvents {
+  /// Keeps only events with this name.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub event: Option<String>,
+
+  /// A `next_cursor` from the last page.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub after: Option<String>,
+  /// A `prev_cursor` from the last page.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub before: Option<String>,
+  /// How many events to return, from 1 to 100. The API default is 50.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub per_page: Option<u32>,
+}
+
+/// An event of a contact.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct ContactEvent {
+  /// The event id.
+  pub id: String,
+  /// The event name.
+  pub event: String,
+  /// The event properties.
+  pub properties: Map<String, Value>,
+  /// `api` for an event from your server, `client` for one from a browser with a
+  /// tracking key, `automation` for one a track event step recorded.
+  pub source: String,
+  /// When the event happened.
+  pub occurred_at: String,
+}
+
+/// A page of contact events.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct ContactEventPage {
+  /// The events on this page, newest first.
+  pub data: Vec<ContactEvent>,
+  /// Send it as `after` for the next page. `None` on the last page.
+  pub next_cursor: Option<String>,
+  /// Send it as `before` for the page before. `None` on the first page.
+  pub prev_cursor: Option<String>,
 }
