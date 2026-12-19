@@ -10,6 +10,7 @@ use reqwest::{Method, Response, StatusCode, Url};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+use crate::automations::Automations;
 use crate::brands::Brands;
 use crate::campaigns::Campaigns;
 use crate::contacts::Contacts;
@@ -22,6 +23,7 @@ use crate::inboxes::Inboxes;
 use crate::messages::Messages;
 use crate::segments::Segments;
 use crate::templates::Templates;
+use crate::threads::Threads;
 use crate::topics::Topics;
 use crate::webhook_endpoints::Webhooks;
 
@@ -132,6 +134,16 @@ impl Inboxjot {
   /// Received messages, their tags, notes and files.
   pub fn messages(&self) -> Messages<'_> {
     Messages::new(self)
+  }
+
+  /// Threads of received messages and replies.
+  pub fn threads(&self) -> Threads<'_> {
+    Threads::new(self)
+  }
+
+  /// Automations, to read them and turn them on and off.
+  pub fn automations(&self) -> Automations<'_> {
+    Automations::new(self)
   }
 
   pub(crate) async fn send<T: DeserializeOwned>(

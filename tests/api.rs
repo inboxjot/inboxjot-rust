@@ -629,6 +629,47 @@ async fn lists_contacts_with_query_params() {
 }
 
 #[tokio::test]
+async fn lists_the_events_of_a_contact() {
+  let event_page = json!({
+      "data": [{
+          "id": "8f2c1a9b4d7e6f30",
+          "event": "order.completed",
+          "properties": { "order_id": "4821", "total": 49 },
+          "source": "api",
+          "occurred_at": "2026-11-14T09:30:00.000Z"
+      }],
+      "prev_cursor": null,
+      "next_cursor": "cur_2"
+  });
+  let mock = start_mock(vec![reply(200, event_page)]).await;
+
+  let params = inboxjot::ListContactEvents {
+    event: Some("order.completed".into()),
+    per_page: Some(10),
+    ..Default::default()
+  };
+
+  let client = mock.client();
+  let page = client
+    .contacts()
+    .list_events("ada+news@example.com", &params)
+    .await
+    .unwrap();
+  assert_eq!(page.data[0].event, "order.completed");
+  assert_eq!(page.data[0].properties["total"], 49);
+  assert_eq!(page.data[0].source, "api");
+  assert_eq!(page.next_cursor.as_deref(), Some("cur_2"));
+  assert_eq!(page.prev_cursor, None);
+
+  let request = &mock.requests()[0];
+  assert_eq!(request.method, "GET");
+  assert_eq!(
+    request.path,
+    "/v1/contacts/ada%2Bnews@example.com/events?event=order.completed&per_page=10"
+  );
+}
+
+#[tokio::test]
 async fn reschedules_an_email() {
   let body = json!({ "id": "eml_1", "scheduled_at": AT });
   let mock = start_mock(vec![reply(200, body)]).await;
@@ -776,6 +817,7 @@ async fn maps_campaign_methods_to_routes() {
     campaign(),
     campaign(),
     json!({ "ids": ["eml_1"] }),
+    json!({ "ids": ["eml_2"] }),
     version_page(),
     version(),
     version_detail(),
@@ -791,7 +833,14 @@ async fn maps_campaign_methods_to_routes() {
     filter: Some(inboxjot::VersionFilter::Saved),
     ..Default::default()
   };
-  let test = SendTestCampaign { to: vec!["ada@example.com".into()] };
+  let test = SendTestCampaign {
+    to: vec!["ada@example.com".into()],
+    ..Default::default()
+  };
+  let test_b = SendTestCampaign {
+    to: vec!["ada@example.com".into()],
+    variant: Some(inboxjot::CampaignVariant::B),
+  };
   let params = inboxjot::ListCampaigns {
     status: Some("draft,sent".into()),
     sort: Some(inboxjot::CampaignSort::Name),
@@ -808,6 +857,7 @@ async fn maps_campaign_methods_to_routes() {
   campaigns.send("cpg_1", &scheduled).await.unwrap();
   campaigns.cancel("cpg_1").await.unwrap();
   campaigns.send_test("cpg_1", &test).await.unwrap();
+  campaigns.send_test("cpg_1", &test_b).await.unwrap();
   campaigns.list_versions("cpg_1", &versions).await.unwrap();
   let version = CreateVersion { name: "Launch".into() };
   campaigns.create_version("cpg_1", &version).await.unwrap();
@@ -828,6 +878,7 @@ async fn maps_campaign_methods_to_routes() {
       ("POST", "/v1/campaigns/cpg_1/send"),
       ("POST", "/v1/campaigns/cpg_1/cancel"),
       ("POST", "/v1/campaigns/cpg_1/test"),
+      ("POST", "/v1/campaigns/cpg_1/test"),
       ("GET", "/v1/campaigns/cpg_1/versions?filter=saved"),
       ("POST", "/v1/campaigns/cpg_1/versions"),
       ("GET", "/v1/campaigns/cpg_1/versions/ver_1"),
@@ -840,9 +891,10 @@ async fn maps_campaign_methods_to_routes() {
   assert_eq!(requests[5].body, "{}");
   assert_eq!(requests[6].json(), json!({ "scheduled_at": AT }));
   assert_eq!(requests[8].json(), json!({ "to": ["ada@example.com"] }));
-  assert_eq!(requests[10].json(), json!({ "name": "Launch" }));
-  assert_eq!(requests[10].body, r#"{"name":"Launch"}"#);
-  assert_eq!(requests[12].body, r#"{"name":null}"#);
+  assert_eq!(requests[9].json(), json!({ "to": ["ada@example.com"], "variant": "b" }));
+  assert_eq!(requests[11].json(), json!({ "name": "Launch" }));
+  assert_eq!(requests[11].body, r#"{"name":"Launch"}"#);
+  assert_eq!(requests[13].body, r#"{"name":null}"#);
 }
 
 #[test]
@@ -1274,6 +1326,54 @@ async fn fails_when_storage_rejects_the_upload() {
   assert_eq!(error.status, 403);
   assert_eq!(error.message, "The image upload failed with status 403");
   assert_eq!(mock.requests().len(), 2);
+}
+
+#[tokio::test]
+async fn creates_an_upload_url_and_adds_the_image() {
+  let target =
+    json!({ "upload_url": "https://r2.example/put?sig=1", "key": "image-uploads/1" });
+  let mock = start_mock(vec![reply(200, target), reply(201, image())]).await;
+
+  let client = mock.client();
+  let upload = inboxjot::CreateUploadUrl {
+    content_type: inboxjot::ImageContentType::Jpeg,
+    size: 412_000,
+  };
+  let target = client
+    .images()
+    .idempotency_key("k1")
+    .create_upload_url(&upload)
+    .await
+    .unwrap();
+  assert_eq!(target.upload_url, "https://r2.example/put?sig=1");
+  assert_eq!(target.key, "image-uploads/1");
+
+  let added = inboxjot::AddImage {
+    key: target.key,
+    file_name: Some("hero.jpg".into()),
+  };
+  let image = client.images().idempotency_key("k2").add(&added).await.unwrap();
+  assert_eq!(image.id, "img_1");
+
+  let unnamed = inboxjot::AddImage { key: "image-uploads/2".into(), file_name: None };
+  assert_eq!(
+    serde_json::to_value(&unnamed).unwrap(),
+    json!({ "key": "image-uploads/2" })
+  );
+
+  assert_routes(&mock, &[("POST", "/v1/images/presign"), ("POST", "/v1/images")]);
+
+  let requests = mock.requests();
+  assert_eq!(
+    requests[0].json(),
+    json!({ "content_type": "image/jpeg", "size": 412_000 })
+  );
+  assert_eq!(requests[0].header("idempotency-key"), Some("k1"));
+  assert_eq!(
+    requests[1].json(),
+    json!({ "key": "image-uploads/1", "file_name": "hero.jpg" })
+  );
+  assert_eq!(requests[1].header("idempotency-key"), Some("k2"));
 }
 
 #[tokio::test]
@@ -2118,6 +2218,473 @@ fn decodes_inbound_messages() {
   let note: inboxjot::InboundNote = serde_json::from_value(inbound_note()).unwrap();
   assert_eq!(note.author, None);
   assert_eq!(note.api_key.unwrap().name, "CI key");
+}
+
+fn inbound_thread() -> Value {
+  json!({
+      "id": "thr_1",
+      "inbox_id": null,
+      "subject": "Can I change my plan?",
+      "message_count": 2,
+      "last_message_at": AT,
+      "created_at": AT
+  })
+}
+
+fn inbound_thread_page() -> Value {
+  json!({
+      "data": [inbound_thread()],
+      "total": 1,
+      "prev_cursor": null,
+      "next_cursor": "c2"
+  })
+}
+
+fn inbound_thread_detail() -> Value {
+  let mut thread = inbound_thread();
+  thread["inbox_id"] = json!("inb_1");
+  thread["messages"] = json!([
+      {
+          "kind": "received",
+          "id": "msg_1",
+          "from": { "email": "riti@example.com", "name": "Riti" },
+          "to": ["support@inbound.acme.dev"],
+          "subject": "Can I change my plan?",
+          "text": "Hi! Can I move from yearly to monthly?",
+          "status": "delivered",
+          "at": AT
+      },
+      {
+          "kind": "sent",
+          "id": "eml_1",
+          "from": { "email": "support@inbound.acme.dev", "name": null },
+          "to": ["riti@example.com"],
+          "subject": "Re: Can I change my plan?",
+          "text": null,
+          "status": "delivered",
+          "at": AT
+      }
+  ]);
+  thread
+}
+
+#[tokio::test]
+async fn maps_thread_methods_to_routes() {
+  let mock =
+    start_mock(replies(vec![inbound_thread_page(), inbound_thread_detail()])).await;
+
+  let client = mock.client();
+  let threads = client.threads();
+  let params = inboxjot::ListThreads {
+    inbox_id: Some("inb_1".into()),
+    per_page: Some(10),
+    ..Default::default()
+  };
+
+  let page = threads.list(&params).await.unwrap();
+  assert_eq!(page.total, 1);
+  let detail = threads.get("thr_1").await.unwrap();
+  assert_eq!(detail.messages.len(), 2);
+
+  assert_routes(
+    &mock,
+    &[("GET", "/v1/threads?inbox_id=inb_1&per_page=10"), ("GET", "/v1/threads/thr_1")],
+  );
+}
+
+#[test]
+fn decodes_threads() {
+  let page: inboxjot::InboundThreadPage =
+    serde_json::from_value(inbound_thread_page()).unwrap();
+  assert_eq!(page.data[0].inbox_id, None);
+  assert_eq!(page.data[0].message_count, 2);
+  assert_eq!(page.next_cursor.as_deref(), Some("c2"));
+
+  let detail: inboxjot::InboundThreadDetail =
+    serde_json::from_value(inbound_thread_detail()).unwrap();
+  assert_eq!(detail.thread.id, "thr_1");
+  assert_eq!(detail.thread.inbox_id.as_deref(), Some("inb_1"));
+  assert_eq!(detail.messages[0].kind, inboxjot::InboundThreadMessageKind::Received);
+  assert_eq!(detail.messages[0].from.name.as_deref(), Some("Riti"));
+  assert_eq!(detail.messages[1].kind, inboxjot::InboundThreadMessageKind::Sent);
+  assert_eq!(detail.messages[1].text, None);
+
+  let mut new_kind = inbound_thread_detail();
+  new_kind["messages"][0]["kind"] = json!("draft");
+  let detail: inboxjot::InboundThreadDetail = serde_json::from_value(new_kind).unwrap();
+  assert_eq!(detail.messages[0].kind, inboxjot::InboundThreadMessageKind::Unknown);
+}
+
+fn automation_page() -> Value {
+  let item = json!({
+      "id": "aut_1",
+      "name": "Welcome series",
+      "description": null,
+      "status": "on",
+      "trigger": { "type": "event", "event": "user.created" },
+      "entered_count": 120,
+      "active_count": 14,
+      "sent_count": 118,
+      "turned_on_at": AT,
+      "created_at": AT,
+      "updated_at": AT,
+      "trigger_label": "user.created"
+  });
+
+  json!({ "data": [item], "prev_cursor": null, "next_cursor": "cur_2" })
+}
+
+fn automation_conditions() -> Value {
+  json!({
+      "match": "all",
+      "rules": [
+          { "field": "data.plan", "operator": "is", "value": "pro" },
+          {
+              "match": "any",
+              "rules": [
+                  { "field": "email", "operator": "is_set" },
+                  {
+                      "field": "event.order.completed",
+                      "operator": "at_least",
+                      "value": { "count": 2, "days": 30 },
+                      "filter": {
+                          "match": "all",
+                          "rules": [{
+                              "field": "data.total",
+                              "operator": "greater_than_or_equal",
+                              "value": 49.5
+                          }]
+                      }
+                  }
+              ]
+          }
+      ]
+  })
+}
+
+fn automation_steps() -> Value {
+  json!({
+      "s1": {
+          "id": "s1",
+          "type": "send_email",
+          "template_id": "tpl_1",
+          "from": "",
+          "subject": "",
+          "next": "s2"
+      },
+      "s2": {
+          "id": "s2",
+          "type": "wait",
+          "amount": 2,
+          "unit": "days",
+          "window": {
+              "days": ["mon", "fri"],
+              "start": "09:00",
+              "end": "17:00",
+              "time_zone": "America/New_York"
+          },
+          "next": "s3"
+      },
+      "s3": {
+          "id": "s3",
+          "type": "wait_for_event",
+          "paths": [{
+              "name": null,
+              "event": "order.completed",
+              "conditions": null,
+              "next": "s4"
+          }],
+          "timeout_amount": 3,
+          "timeout_unit": "hours",
+          "on_timeout": "branch",
+          "timeout_next": null
+      },
+      "s4": {
+          "id": "s4",
+          "type": "check_if",
+          "paths": [{ "name": "Pro", "conditions": automation_conditions(), "next": "s5" }],
+          "no": null
+      },
+      "s5": {
+          "id": "s5",
+          "type": "random_split",
+          "paths": [
+              { "name": null, "percent": 30, "next": "s6" },
+              { "percent": 70, "next": null }
+          ]
+      },
+      "s6": {
+          "id": "s6",
+          "type": "update_contact",
+          "field": "plan",
+          "value": "{{event.plan}}",
+          "next": "s7"
+      },
+      "s7": {
+          "id": "s7",
+          "type": "update_topic",
+          "action": "subscribe",
+          "topic_id": "top_1",
+          "next": "s8"
+      },
+      "s8": {
+          "id": "s8",
+          "type": "update_segment",
+          "action": "remove",
+          "segment_id": null,
+          "next": "s9"
+      },
+      "s9": {
+          "id": "s9",
+          "type": "track_event",
+          "event": "trial.started",
+          "data": { "plan": "{{event.plan}}" },
+          "next": null
+      }
+  })
+}
+
+fn automation() -> Value {
+  json!({
+      "id": "aut_1",
+      "workspace_id": "ws_1",
+      "name": "Welcome series",
+      "description": null,
+      "status": "on",
+      "trigger": {
+          "type": "event",
+          "event": "user.created",
+          "conditions": automation_conditions()
+      },
+      "steps": automation_steps(),
+      "first_step_id": "s1",
+      "exit": {
+          "events": [{ "event": "order.completed", "conditions": null }],
+          "conditions": null
+      },
+      "allow_reentry": false,
+      "entered_count": 120,
+      "active_count": 14,
+      "completed_count": 100,
+      "exited_count": 6,
+      "sent_count": 118,
+      "creator_id": "usr_1",
+      "turned_on_at": AT,
+      "created_at": AT,
+      "updated_at": AT,
+      "trigger_label": "user.created",
+      "templates": [{
+          "id": "tpl_1",
+          "name": "Welcome",
+          "subject": "Welcome to Acme",
+          "from": "Acme <hello@acme.com>",
+          "preheader": "Here is how to start."
+      }],
+      "segments": [{ "id": "seg_1", "name": "Customers", "type": "static" }],
+      "step_stats": {
+          "s1": {
+              "waiting": 0,
+              "sent": 118,
+              "opened": 74,
+              "clicked": 21,
+              "unsubscribed": 1,
+              "yes": 0,
+              "no": 0,
+              "paths": []
+          },
+          "s5": {
+              "waiting": 0,
+              "sent": 0,
+              "opened": 0,
+              "clicked": 0,
+              "unsubscribed": 0,
+              "yes": 0,
+              "no": 0,
+              "paths": [30, 70]
+          }
+      },
+      "problems": [{ "step_id": null, "message": "Add a trigger." }]
+  })
+}
+
+#[tokio::test]
+async fn maps_automation_methods_to_routes() {
+  let mock =
+    start_mock(replies(vec![automation_page(), automation(), automation()])).await;
+
+  let client = mock.client();
+  let params = inboxjot::ListAutomations {
+    query: Some("welcome".into()),
+    status: Some("on,off".into()),
+    sort: Some(inboxjot::AutomationSort::Entered),
+    direction: Some(inboxjot::SortDirection::Asc),
+    ..Default::default()
+  };
+  let off = inboxjot::UpdateAutomationStatus { status: inboxjot::AutomationStatus::Off };
+
+  let page = client.automations().list(&params).await.unwrap();
+  assert_eq!(page.data[0].name, "Welcome series");
+  let detail = client.automations().get("aut_1").await.unwrap();
+  assert_eq!(detail.steps.len(), 9);
+  client
+    .automations()
+    .idempotency_key("off-1")
+    .update_status("aut_1", &off)
+    .await
+    .unwrap();
+
+  assert_routes(
+    &mock,
+    &[
+      ("GET", "/v1/automations?query=welcome&status=on%2Coff&sort=entered&direction=asc"),
+      ("GET", "/v1/automations/aut_1"),
+      ("POST", "/v1/automations/aut_1/status"),
+    ],
+  );
+
+  let requests = mock.requests();
+  assert_eq!(requests[2].json(), json!({ "status": "off" }));
+  assert_eq!(requests[2].header("idempotency-key"), Some("off-1"));
+}
+
+#[test]
+fn decodes_automations() {
+  use inboxjot::{AutomationCondition, AutomationStep, AutomationTrigger};
+
+  let page: inboxjot::AutomationPage = serde_json::from_value(automation_page()).unwrap();
+  let item = &page.data[0];
+  assert_eq!(item.status, inboxjot::AutomationState::On);
+  assert_eq!(item.description, None);
+  assert_eq!(item.trigger_label.as_deref(), Some("user.created"));
+  assert_eq!(
+    item.trigger,
+    Some(AutomationTrigger::Event { event: "user.created".into(), conditions: None })
+  );
+  assert_eq!(page.next_cursor.as_deref(), Some("cur_2"));
+
+  let detail: inboxjot::AutomationDetail = serde_json::from_value(automation()).unwrap();
+  assert_eq!(detail.workspace_id, "ws_1");
+  assert_eq!(detail.first_step_id.as_deref(), Some("s1"));
+  assert_eq!(detail.completed_count, 100);
+  assert_eq!(detail.templates[0].preheader, "Here is how to start.");
+  assert_eq!(detail.segments[0].kind, inboxjot::SegmentType::Static);
+  assert_eq!(detail.step_stats["s1"].opened, 74);
+  assert_eq!(detail.step_stats["s5"].paths, [30, 70]);
+  assert_eq!(detail.problems[0].step_id, None);
+
+  let exit = detail.exit.as_ref().unwrap();
+  assert_eq!(exit.events.as_ref().unwrap()[0].event, "order.completed");
+  assert_eq!(exit.conditions, None);
+
+  let Some(AutomationTrigger::Event { conditions: Some(conditions), .. }) =
+    &detail.trigger
+  else {
+    panic!("expected an event trigger, got {:?}", detail.trigger)
+  };
+  assert_eq!(conditions.matching, inboxjot::AutomationMatch::All);
+  let AutomationCondition::Rule(rule) = &conditions.rules[0] else {
+    panic!("expected a rule, got {:?}", conditions.rules[0])
+  };
+  assert_eq!(rule.operator, inboxjot::AutomationOperator::Is);
+  assert_eq!(rule.value, Some(json!("pro")));
+  let AutomationCondition::Group(group) = &conditions.rules[1] else {
+    panic!("expected a group, got {:?}", conditions.rules[1])
+  };
+  assert_eq!(group.matching, inboxjot::AutomationMatch::Any);
+  let AutomationCondition::Rule(counted) = &group.rules[1] else {
+    panic!("expected a rule, got {:?}", group.rules[1])
+  };
+  assert_eq!(counted.value, Some(json!({ "count": 2, "days": 30 })));
+  assert_eq!(counted.filter.as_ref().unwrap().rules.len(), 1);
+
+  assert!(matches!(
+    &detail.steps["s1"],
+    AutomationStep::SendEmail { template_id: Some(id), next: Some(next), .. }
+      if id == "tpl_1" && next == "s2"
+  ));
+  let AutomationStep::Wait { amount, unit, window: Some(window), .. } =
+    &detail.steps["s2"]
+  else {
+    panic!("expected a wait step, got {:?}", detail.steps["s2"])
+  };
+  assert_eq!(*amount, 2);
+  assert_eq!(*unit, inboxjot::AutomationWaitUnit::Days);
+  assert_eq!(
+    window.days,
+    [inboxjot::AutomationWaitDay::Mon, inboxjot::AutomationWaitDay::Fri]
+  );
+  let AutomationStep::WaitForEvent { paths, on_timeout, timeout_next, .. } =
+    &detail.steps["s3"]
+  else {
+    panic!("expected a wait for event step, got {:?}", detail.steps["s3"])
+  };
+  assert_eq!(paths[0].event, "order.completed");
+  assert_eq!(*on_timeout, Some(inboxjot::AutomationTimeoutAction::Branch));
+  assert_eq!(*timeout_next, None);
+  assert!(matches!(
+    &detail.steps["s4"],
+    AutomationStep::CheckIf { paths, no: None, .. } if paths[0].name.as_deref() == Some("Pro")
+  ));
+  assert!(matches!(
+    &detail.steps["s5"],
+    AutomationStep::RandomSplit { paths, .. }
+      if paths[0].percent == 30 && paths[1].name.is_none() && paths[1].next.is_none()
+  ));
+  assert!(matches!(
+    &detail.steps["s6"],
+    AutomationStep::UpdateContact { field, .. } if field == "plan"
+  ));
+  assert!(matches!(
+    &detail.steps["s7"],
+    AutomationStep::UpdateTopic {
+      action: inboxjot::AutomationTopicAction::Subscribe,
+      ..
+    }
+  ));
+  assert!(matches!(
+    &detail.steps["s8"],
+    AutomationStep::UpdateSegment {
+      action: inboxjot::AutomationSegmentAction::Remove,
+      segment_id: None,
+      ..
+    }
+  ));
+  assert!(matches!(
+    &detail.steps["s9"],
+    AutomationStep::TrackEvent { data: Some(data), .. } if data["plan"] == "{{event.plan}}"
+  ));
+
+  let triggers = [
+    (json!({ "type": "topic_subscribed", "topic_id": "top_1" }), "TopicSubscribed"),
+    (json!({ "type": "segment_added", "segment_id": "seg_1" }), "SegmentAdded"),
+    (json!({ "type": "segment_matched", "segment_id": "seg_1" }), "SegmentMatched"),
+    (
+      json!({
+          "type": "date_property",
+          "property": "renews_at",
+          "offset_days": -3,
+          "time": "09:00",
+          "time_zone": "UTC"
+      }),
+      "DateProperty",
+    ),
+    (json!({ "type": "webhook", "url": "https://acme.dev" }), "Unknown"),
+  ];
+  for (trigger, name) in triggers {
+    let trigger: AutomationTrigger = serde_json::from_value(trigger).unwrap();
+    assert!(format!("{trigger:?}").starts_with(name), "{trigger:?}");
+  }
+
+  let mut draft = automation();
+  draft["status"] = json!("archived");
+  draft["trigger"] = json!(null);
+  draft["exit"] = json!(null);
+  draft["steps"] = json!({ "s1": { "id": "s1", "type": "send_sms", "next": null } });
+  let detail: inboxjot::AutomationDetail = serde_json::from_value(draft).unwrap();
+  assert_eq!(detail.status, inboxjot::AutomationState::Unknown);
+  assert_eq!(detail.trigger, None);
+  assert_eq!(detail.exit, None);
+  assert_eq!(detail.steps["s1"], AutomationStep::Unknown);
 }
 
 #[tokio::test]

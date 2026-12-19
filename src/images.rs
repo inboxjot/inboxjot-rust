@@ -36,25 +36,39 @@ impl<'a> Images<'a> {
     }
     let content_type = get_image_content_type(&image.file)?;
 
-    let body = UploadUrlBody { content_type, size: image.file.len() };
-    let target: ImageUploadTarget = self
-      .client
-      .send(Method::POST, &["v1", "images", "presign"], Some(&body), None)
-      .await?;
+    let upload = CreateUploadUrl { content_type, size: image.file.len() as u64 };
+    let target = self.create_upload_url(&upload).await?;
 
     self
       .client
-      .put_upload(&target.upload_url, image.file.clone(), content_type)
+      .put_upload(&target.upload_url, image.file.clone(), content_type.as_str())
       .await?;
 
-    let body = CreateImageBody {
-      key: &target.key,
-      file_name: image.file_name.as_deref(),
+    let added = AddImage {
+      key: target.key,
+      file_name: image.file_name.clone(),
     };
-    self
-      .client
-      .send(Method::POST, &["v1", "images"], Some(&body), None)
-      .await
+    self.add(&added).await
+  }
+
+  /// Creates a signed URL to upload one image to. `PUT` the file to
+  /// [`ImageUploadTarget::upload_url`] with the same `Content-Type`, then call
+  /// [`Images::add`] with the key.
+  ///
+  /// [`Images::upload`] runs the three steps in one call.
+  pub async fn create_upload_url(
+    &self,
+    upload: &CreateUploadUrl,
+  ) -> Result<ImageUploadTarget> {
+    let path = ["v1", "images", "presign"];
+    self.client.send(Method::POST, &path, Some(upload), self.key()).await
+  }
+
+  /// Adds an uploaded file to the image library. Send the key from
+  /// [`Images::create_upload_url`] after the upload is done.
+  pub async fn add(&self, image: &AddImage) -> Result<Image> {
+    let path = ["v1", "images"];
+    self.client.send(Method::POST, &path, Some(image), self.key()).await
   }
 
   pub async fn get(&self, image_id: &str) -> Result<Image> {
@@ -72,35 +86,69 @@ impl<'a> Images<'a> {
   }
 }
 
-fn get_image_content_type(bytes: &[u8]) -> Result<&'static str> {
+fn get_image_content_type(bytes: &[u8]) -> Result<ImageContentType> {
   if bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) {
-    Ok("image/png")
+    Ok(ImageContentType::Png)
   } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
-    Ok("image/jpeg")
+    Ok(ImageContentType::Jpeg)
   } else if bytes.starts_with(&[0x47, 0x49, 0x46, 0x38]) {
-    Ok("image/gif")
+    Ok(ImageContentType::Gif)
   } else {
     Err(Error::UnsupportedImage)
   }
 }
 
-#[derive(Serialize)]
-struct UploadUrlBody {
-  content_type: &'static str,
-  size: usize,
+/// The file of [`Images::create_upload_url`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CreateUploadUrl {
+  /// The content type of the file.
+  pub content_type: ImageContentType,
+  /// The file size in bytes, up to 5 MB.
+  pub size: u64,
 }
 
-#[derive(Deserialize)]
-struct ImageUploadTarget {
-  upload_url: String,
-  key: String,
+/// The content type of an image file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+pub enum ImageContentType {
+  /// `image/png`.
+  #[serde(rename = "image/png")]
+  Png,
+  /// `image/jpeg`.
+  #[serde(rename = "image/jpeg")]
+  Jpeg,
+  /// `image/gif`.
+  #[serde(rename = "image/gif")]
+  Gif,
 }
 
-#[derive(Serialize)]
-struct CreateImageBody<'a> {
-  key: &'a str,
+impl ImageContentType {
+  /// The value of the `Content-Type` header, such as `image/png`.
+  pub fn as_str(self) -> &'static str {
+    match self {
+      Self::Png => "image/png",
+      Self::Jpeg => "image/jpeg",
+      Self::Gif => "image/gif",
+    }
+  }
+}
+
+/// Where to upload one image.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct ImageUploadTarget {
+  /// The signed URL to `PUT` the file to.
+  pub upload_url: String,
+  /// The key to send to [`Images::add`].
+  pub key: String,
+}
+
+/// The uploaded file of [`Images::add`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct AddImage {
+  /// The `key` from [`Images::create_upload_url`].
+  pub key: String,
+  /// The file name, up to 255 characters. The API default is `image`.
   #[serde(skip_serializing_if = "Option::is_none")]
-  file_name: Option<&'a str>,
+  pub file_name: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
