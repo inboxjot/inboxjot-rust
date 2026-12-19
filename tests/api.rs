@@ -670,6 +670,82 @@ async fn lists_the_events_of_a_contact() {
 }
 
 #[tokio::test]
+async fn lists_the_events_of_an_email() {
+  let event_list = json!({
+      "data": [
+          {
+              "event_id": "V1StGXR8_Z5jdHi6",
+              "type": "delivered",
+              "recipient": "ada@example.com",
+              "occurred_at": AT,
+              "user_agent": "",
+              "ip_address": "",
+              "client": "",
+              "browser": "",
+              "os": "",
+              "device_type": "",
+              "device": "",
+              "country_code": "",
+              "country": "",
+              "region": "",
+              "city": "",
+              "latitude": null,
+              "longitude": null,
+              "link": "",
+              "bounce_type": "",
+              "bounce_sub": "",
+              "smtp_response": "250 2.0.0 OK",
+              "remote_mta_ip": "203.0.113.25",
+              "processing_time_ms": 812,
+              "diagnostic_code": "",
+              "error_message": ""
+          },
+          {
+              "event_id": "V1StGXR8_Z5jdHi7",
+              "type": "clicked",
+              "recipient": "ada@example.com",
+              "occurred_at": AT,
+              "user_agent": "Mozilla/5.0",
+              "ip_address": "203.0.113.7",
+              "client": "Gmail",
+              "browser": "Chrome",
+              "os": "macOS",
+              "device_type": "desktop",
+              "device": "Mac",
+              "country_code": "DE",
+              "country": "Germany",
+              "region": "Berlin",
+              "city": "Berlin",
+              "latitude": 52.52,
+              "longitude": 13.405,
+              "link": "https://acme.dev/pricing",
+              "bounce_type": "",
+              "bounce_sub": "",
+              "smtp_response": "",
+              "remote_mta_ip": "",
+              "processing_time_ms": 0,
+              "diagnostic_code": "",
+              "error_message": ""
+          }
+      ]
+  });
+  let mock = start_mock(vec![reply(200, event_list)]).await;
+
+  let events = mock.client().emails().list_events("eml_1").await.unwrap();
+  assert_eq!(events.data.len(), 2);
+  assert_eq!(events.data[0].kind, "delivered");
+  assert_eq!(events.data[0].smtp_response, "250 2.0.0 OK");
+  assert_eq!(events.data[0].processing_time_ms, 812);
+  assert_eq!(events.data[0].latitude, None);
+  assert_eq!(events.data[1].kind, "clicked");
+  assert_eq!(events.data[1].link, "https://acme.dev/pricing");
+  assert_eq!(events.data[1].latitude, Some(52.52));
+  assert_eq!(events.data[1].longitude, Some(13.405));
+
+  assert_routes(&mock, &[("GET", "/v1/emails/eml_1/events")]);
+}
+
+#[tokio::test]
 async fn reschedules_an_email() {
   let body = json!({ "id": "eml_1", "scheduled_at": AT });
   let mock = start_mock(vec![reply(200, body)]).await;
@@ -741,8 +817,10 @@ fn version_detail() -> Value {
       "reply_to": null,
       "subject": "Hi",
       "preheader": "",
+      "editor": "html",
       "html": "<p>Hi</p>",
       "text": "Hi",
+      "text_mode": "custom",
       "content": { "type": "doc", "content": [] },
       "created_at": AT
   })
@@ -757,8 +835,10 @@ fn campaign() -> Value {
       "reply_to": null,
       "subject": "News",
       "preheader": "",
+      "editor": "visual",
       "html": null,
       "text": null,
+      "text_mode": "generated",
       "template_id": null,
       "template": null,
       "include_segment_ids": ["seg_1"],
@@ -775,10 +855,51 @@ fn campaign() -> Value {
       "scheduled_at": null,
       "started_at": null,
       "completed_at": null,
-      "warmup_next_limit": null,
+      "send_in_contact_time_zone": false,
+      "local_send_at": null,
+      "time_zone": null,
+      "ab_test": null,
+      "ab_winner": null,
+      "gradual": null,
+      "utm": null,
       "created_at": AT,
       "updated_at": AT
   })
+}
+
+fn campaign_with_options() -> Value {
+  let mut campaign = campaign();
+  let options = json!({
+      "status": "paused",
+      "paused_reason": "bounce_rate",
+      "editor": "html",
+      "text_mode": "custom",
+      "send_in_contact_time_zone": true,
+      "local_send_at": "2026-10-22T09:00",
+      "time_zone": "America/New_York",
+      "ab_test": {
+          "mode": "split",
+          "test_percent": 20,
+          "test_minutes": 240,
+          "b": {
+              "subject": "October news",
+              "preheader": "Three fixes",
+              "editor": "html",
+              "html": "<p>Hi</p>",
+              "text": null,
+              "text_mode": "generated"
+          }
+      },
+      "ab_winner": "b",
+      "gradual": { "first_day": 50, "growth": "1.5x", "restart_offset": 0 },
+      "utm": { "source": "inboxjot", "medium": "email", "campaign": "october" }
+  });
+  campaign
+    .as_object_mut()
+    .unwrap()
+    .extend(options.as_object().unwrap().clone());
+
+  campaign
 }
 
 fn campaign_page() -> Value {
@@ -805,6 +926,35 @@ fn campaign_page() -> Value {
   json!({ "data": [item], "prev_cursor": null, "next_cursor": "cur_2" })
 }
 
+fn ab_test_report() -> Value {
+  json!({
+      "mode": "winner",
+      "test_percent": 20,
+      "test_minutes": 240,
+      "ends_at": AT,
+      "winner": "b",
+      "is_significant": true,
+      "a": {
+          "subject": "News",
+          "preheader": "",
+          "html": null,
+          "sent": 1204,
+          "delivered": 1198,
+          "opened": 402,
+          "clicked": 31
+      },
+      "b": {
+          "subject": "October news",
+          "preheader": "Three fixes",
+          "html": "<p>Hi</p>",
+          "sent": 1210,
+          "delivered": 1203,
+          "opened": 455,
+          "clicked": 58
+      }
+  })
+}
+
 #[tokio::test]
 async fn maps_campaign_methods_to_routes() {
   let mock = start_mock(replies(vec![
@@ -822,6 +972,10 @@ async fn maps_campaign_methods_to_routes() {
     version(),
     version_detail(),
     version(),
+    campaign(),
+    campaign(),
+    campaign(),
+    ab_test_report(),
     campaign(),
   ]))
   .await;
@@ -853,7 +1007,10 @@ async fn maps_campaign_methods_to_routes() {
   campaigns.update("cpg_1", &input).await.unwrap();
   campaigns.delete("cpg_1").await.unwrap();
   campaigns.send("cpg_1", &SendCampaign::default()).await.unwrap();
-  let scheduled = SendCampaign { scheduled_at: Some(AT.into()) };
+  let scheduled = SendCampaign {
+    scheduled_at: Some(AT.into()),
+    ..Default::default()
+  };
   campaigns.send("cpg_1", &scheduled).await.unwrap();
   campaigns.cancel("cpg_1").await.unwrap();
   campaigns.send_test("cpg_1", &test).await.unwrap();
@@ -865,6 +1022,12 @@ async fn maps_campaign_methods_to_routes() {
   let unnamed = UpdateVersion::default();
   campaigns.update_version("cpg_1", "ver_1", &unnamed).await.unwrap();
   campaigns.restore_version("cpg_1", "ver_1").await.unwrap();
+  campaigns.pause("cpg_1").await.unwrap();
+  campaigns.resume("cpg_1").await.unwrap();
+  let report = campaigns.get_ab_test("cpg_1").await.unwrap();
+  assert_eq!(report.b.clicked, 58);
+  let winner = inboxjot::PickAbTestWinner { variant: inboxjot::CampaignVariant::B };
+  campaigns.pick_ab_test_winner("cpg_1", &winner).await.unwrap();
 
   assert_routes(
     &mock,
@@ -884,6 +1047,10 @@ async fn maps_campaign_methods_to_routes() {
       ("GET", "/v1/campaigns/cpg_1/versions/ver_1"),
       ("PATCH", "/v1/campaigns/cpg_1/versions/ver_1"),
       ("POST", "/v1/campaigns/cpg_1/versions/ver_1/restore"),
+      ("POST", "/v1/campaigns/cpg_1/pause"),
+      ("POST", "/v1/campaigns/cpg_1/resume"),
+      ("GET", "/v1/campaigns/cpg_1/ab-test"),
+      ("POST", "/v1/campaigns/cpg_1/ab-test/winner"),
     ],
   );
 
@@ -895,6 +1062,158 @@ async fn maps_campaign_methods_to_routes() {
   assert_eq!(requests[11].json(), json!({ "name": "Launch" }));
   assert_eq!(requests[11].body, r#"{"name":"Launch"}"#);
   assert_eq!(requests[13].body, r#"{"name":null}"#);
+  assert_eq!(requests[15].body, "");
+  assert_eq!(requests[16].body, "");
+  assert_eq!(requests[18].json(), json!({ "variant": "b" }));
+}
+
+#[tokio::test]
+async fn sends_campaign_content_options() {
+  let mock = start_mock(replies(vec![campaign(), campaign()])).await;
+
+  let client = mock.client();
+  let campaigns = client.campaigns();
+  let create = inboxjot::CampaignInput {
+    editor: Some(inboxjot::EmailEditor::Html),
+    html: Some("<p>Hi</p>".into()),
+    text: Some(Some("Hi".into())),
+    ab_test: Some(Some(inboxjot::AbTestInput {
+      mode: Some(inboxjot::AbTestMode::Winner),
+      test_percent: Some(20),
+      b: Some(inboxjot::AbTestVariantInput {
+        subject: Some("October news".into()),
+        text: Some(None),
+        ..Default::default()
+      }),
+      ..Default::default()
+    })),
+    utm: Some(Some(inboxjot::UtmInput {
+      campaign: Some("october".into()),
+      ..Default::default()
+    })),
+    ..Default::default()
+  };
+  let clear = inboxjot::CampaignInput {
+    text: Some(None),
+    ab_test: Some(None),
+    utm: Some(None),
+    ..Default::default()
+  };
+
+  campaigns.create(&create).await.unwrap();
+  campaigns.update("cpg_1", &clear).await.unwrap();
+
+  let requests = mock.requests();
+  assert_eq!(
+    requests[0].json(),
+    json!({
+        "editor": "html",
+        "html": "<p>Hi</p>",
+        "text": "Hi",
+        "ab_test": {
+            "mode": "winner",
+            "test_percent": 20,
+            "b": { "subject": "October news", "text": null }
+        },
+        "utm": { "campaign": "october" }
+    })
+  );
+  assert_eq!(requests[1].json(), json!({ "text": null, "ab_test": null, "utm": null }));
+}
+
+#[tokio::test]
+async fn sends_campaign_send_options() {
+  let mock = start_mock(replies(vec![campaign(), campaign()])).await;
+
+  let client = mock.client();
+  let campaigns = client.campaigns();
+  let gradual = SendCampaign {
+    gradual: Some(inboxjot::GradualSendInput {
+      first_day: 50,
+      growth: inboxjot::GradualGrowth::OneAndHalf,
+    }),
+    ab_test: Some(inboxjot::SendAbTest {
+      mode: Some(inboxjot::AbTestMode::Split),
+      ..Default::default()
+    }),
+    ..Default::default()
+  };
+  let local = SendCampaign {
+    scheduled_at: Some("2026-10-22T09:00".into()),
+    send_in_contact_time_zone: Some(true),
+    time_zone: Some("America/New_York".into()),
+    ab_test: Some(inboxjot::SendAbTest {
+      mode: Some(inboxjot::AbTestMode::Winner),
+      test_percent: Some(20),
+      test_minutes: Some(240),
+    }),
+    ..Default::default()
+  };
+
+  campaigns.send("cpg_1", &gradual).await.unwrap();
+  campaigns.send("cpg_1", &local).await.unwrap();
+
+  let requests = mock.requests();
+  assert_eq!(
+    requests[0].json(),
+    json!({
+        "gradual": { "first_day": 50, "growth": "1.5x" },
+        "ab_test": { "mode": "split" }
+    })
+  );
+  assert_eq!(
+    requests[1].json(),
+    json!({
+        "scheduled_at": "2026-10-22T09:00",
+        "send_in_contact_time_zone": true,
+        "time_zone": "America/New_York",
+        "ab_test": { "mode": "winner", "test_percent": 20, "test_minutes": 240 }
+    })
+  );
+}
+
+#[tokio::test]
+async fn sends_the_variant_of_campaign_versions() {
+  let mock = start_mock(replies(vec![
+    version_page(),
+    version(),
+    version_detail(),
+    version(),
+    campaign(),
+  ]))
+  .await;
+
+  let client = mock.client();
+  let campaigns = client.campaigns().variant(inboxjot::CampaignVariant::B);
+  let versions = inboxjot::ListVersions {
+    filter: Some(inboxjot::VersionFilter::Saved),
+    per_page: Some(10),
+    ..Default::default()
+  };
+
+  campaigns.list_versions("cpg_1", &versions).await.unwrap();
+  let version = CreateVersion { name: "Launch".into() };
+  campaigns.create_version("cpg_1", &version).await.unwrap();
+  campaigns.get_version("cpg_1", "ver_1").await.unwrap();
+  let named = UpdateVersion { name: Some("Launch".into()) };
+  campaigns.update_version("cpg_1", "ver_1", &named).await.unwrap();
+  campaigns.restore_version("cpg_1", "ver_1").await.unwrap();
+
+  assert_routes(
+    &mock,
+    &[
+      ("GET", "/v1/campaigns/cpg_1/versions?variant=b&filter=saved&per_page=10"),
+      ("POST", "/v1/campaigns/cpg_1/versions?variant=b"),
+      ("GET", "/v1/campaigns/cpg_1/versions/ver_1?variant=b"),
+      ("PATCH", "/v1/campaigns/cpg_1/versions/ver_1?variant=b"),
+      ("POST", "/v1/campaigns/cpg_1/versions/ver_1/restore?variant=b"),
+    ],
+  );
+
+  let requests = mock.requests();
+  assert_eq!(requests[1].json(), json!({ "name": "Launch" }));
+  assert_eq!(requests[3].json(), json!({ "name": "Launch" }));
+  assert_eq!(requests[4].body, "");
 }
 
 #[test]
@@ -904,6 +1223,45 @@ fn decodes_campaigns() {
   assert_eq!(campaign.topic_id, "top_1");
   assert_eq!(campaign.html, None);
   assert_eq!(campaign.include_segments[0].name, "Customers");
+  assert_eq!(campaign.editor, inboxjot::EmailEditor::Visual);
+  assert_eq!(campaign.text_mode, inboxjot::TextMode::Generated);
+  assert!(!campaign.send_in_contact_time_zone);
+  assert_eq!(campaign.ab_test, None);
+  assert_eq!(campaign.gradual, None);
+  assert_eq!(campaign.utm, None);
+
+  let campaign: inboxjot::Campaign =
+    serde_json::from_value(campaign_with_options()).unwrap();
+  assert_eq!(campaign.paused_reason, Some(inboxjot::CampaignPauseReason::BounceRate));
+  assert_eq!(campaign.editor, inboxjot::EmailEditor::Html);
+  assert_eq!(campaign.text_mode, inboxjot::TextMode::Custom);
+  assert!(campaign.send_in_contact_time_zone);
+  assert_eq!(campaign.local_send_at.as_deref(), Some("2026-10-22T09:00"));
+  assert_eq!(campaign.time_zone.as_deref(), Some("America/New_York"));
+  assert_eq!(campaign.ab_winner, Some(inboxjot::AbTestWinner::B));
+  let ab_test = campaign.ab_test.unwrap();
+  assert_eq!(ab_test.mode, inboxjot::AbTestMode::Split);
+  assert_eq!(ab_test.b.subject, "October news");
+  assert_eq!(ab_test.b.content, None);
+  let gradual = campaign.gradual.unwrap();
+  assert_eq!(gradual.first_day, 50);
+  assert_eq!(gradual.growth, inboxjot::GradualGrowth::OneAndHalf);
+  assert_eq!(campaign.utm.unwrap().campaign, "october");
+
+  for (reason, expected) in [
+    ("gradual", inboxjot::CampaignPauseReason::Gradual),
+    ("complaint_rate", inboxjot::CampaignPauseReason::ComplaintRate),
+    ("warmup", inboxjot::CampaignPauseReason::Unknown),
+  ] {
+    let reason: inboxjot::CampaignPauseReason =
+      serde_json::from_value(json!(reason)).unwrap();
+    assert_eq!(reason, expected);
+  }
+
+  let growth: inboxjot::GradualGrowth = serde_json::from_value(json!("3x")).unwrap();
+  assert_eq!(growth, inboxjot::GradualGrowth::Unknown);
+  let source: inboxjot::EmailSource = serde_json::from_value(json!("forward")).unwrap();
+  assert_eq!(source, inboxjot::EmailSource::Forward);
 
   let page: inboxjot::CampaignPage = serde_json::from_value(campaign_page()).unwrap();
   assert_eq!(page.data[0].paused_reason, Some(inboxjot::CampaignPauseReason::DailyLimit));
@@ -923,6 +1281,31 @@ fn decodes_campaigns() {
     serde_json::from_value(version_detail()).unwrap();
   assert_eq!(detail.name.as_deref(), Some("Launch"));
   assert_eq!(detail.reply_to, None);
+  assert_eq!(detail.editor, inboxjot::EmailEditor::Html);
+  assert_eq!(detail.text_mode, inboxjot::TextMode::Custom);
+
+  let report: inboxjot::AbTestReport = serde_json::from_value(ab_test_report()).unwrap();
+  assert_eq!(report.mode, inboxjot::AbTestMode::Winner);
+  assert_eq!(report.test_minutes, 240);
+  assert_eq!(report.ends_at.as_deref(), Some(AT));
+  assert_eq!(report.winner, Some(inboxjot::AbTestWinner::B));
+  assert!(report.is_significant);
+  assert_eq!(report.a.html, None);
+  assert_eq!(report.b.subject, "October news");
+
+  let mut running = ab_test_report();
+  running["mode"] = json!("multi");
+  running["ends_at"] = json!(null);
+  running["winner"] = json!(null);
+  let report: inboxjot::AbTestReport = serde_json::from_value(running).unwrap();
+  assert_eq!(report.mode, inboxjot::AbTestMode::Unknown);
+  assert_eq!(report.ends_at, None);
+  assert_eq!(report.winner, None);
+
+  let mut new_winner = ab_test_report();
+  new_winner["winner"] = json!("c");
+  let report: inboxjot::AbTestReport = serde_json::from_value(new_winner).unwrap();
+  assert_eq!(report.winner, Some(inboxjot::AbTestWinner::Unknown));
 }
 
 fn template() -> Value {
@@ -1608,7 +1991,11 @@ async fn maps_topic_methods_to_routes() {
     brand_id: Some("brd_1".into()),
     ..Default::default()
   };
-  let update = inboxjot::UpdateTopic { sender_name: Some(None), ..Default::default() };
+  let update = inboxjot::UpdateTopic {
+    sender_name: Some(None),
+    brand_id: Some("brd_1".into()),
+    ..Default::default()
+  };
 
   topics.list(&params).await.unwrap();
   topics.create(&create).await.unwrap();
@@ -1637,7 +2024,7 @@ async fn maps_topic_methods_to_routes() {
       "brand_id": "brd_1"
     })
   );
-  assert_eq!(requests[3].json(), json!({ "sender_name": null }));
+  assert_eq!(requests[3].json(), json!({ "sender_name": null, "brand_id": "brd_1" }));
 }
 
 #[test]
@@ -1765,11 +2152,14 @@ async fn maps_webhook_methods_to_routes() {
     endpoint_detail(),
     endpoint(&json!({})),
     status_ok(),
+    json!({ "secret": "whsec_abc" }),
+    json!({ "secret": "whsec_new" }),
+    json!({ "delivery_id": "whd_1" }),
   ]))
   .await;
 
   let client = mock.client();
-  let webhooks = client.webhooks();
+  let webhooks = client.webhooks().idempotency_key("k1");
   let params = inboxjot::PageParams::default();
   let create = inboxjot::CreateWebhookEndpoint {
     name: "Ops".into(),
@@ -1786,6 +2176,12 @@ async fn maps_webhook_methods_to_routes() {
   webhooks.get("wh_1").await.unwrap();
   webhooks.update("wh_1", &update).await.unwrap();
   webhooks.delete("wh_1").await.unwrap();
+  let secret = webhooks.get_secret("wh_1").await.unwrap();
+  assert_eq!(secret.secret, "whsec_abc");
+  let rotated = webhooks.rotate_secret("wh_1").await.unwrap();
+  assert_eq!(rotated.secret, "whsec_new");
+  let queued = webhooks.send_test("wh_1").await.unwrap();
+  assert_eq!(queued.delivery_id, "whd_1");
 
   assert_eq!(created.secret, "whsec_abc");
   assert_routes(
@@ -1796,6 +2192,9 @@ async fn maps_webhook_methods_to_routes() {
       ("GET", "/v1/webhooks/wh_1"),
       ("PATCH", "/v1/webhooks/wh_1"),
       ("DELETE", "/v1/webhooks/wh_1"),
+      ("GET", "/v1/webhooks/wh_1/secret"),
+      ("POST", "/v1/webhooks/wh_1/secret"),
+      ("POST", "/v1/webhooks/wh_1/test"),
     ],
   );
 
@@ -1809,6 +2208,11 @@ async fn maps_webhook_methods_to_routes() {
     })
   );
   assert_eq!(requests[3].json(), json!({ "status": "disabled" }));
+  assert_eq!(requests[5].header("idempotency-key"), None);
+  assert_eq!(requests[6].header("idempotency-key"), None);
+  assert_eq!(requests[6].body, "");
+  assert_eq!(requests[7].header("idempotency-key"), Some("k1"));
+  assert_eq!(requests[7].body, "");
 }
 
 #[test]
@@ -1828,6 +2232,1016 @@ fn decodes_webhooks() {
   let endpoint: inboxjot::WebhookEndpoint = serde_json::from_value(new_event).unwrap();
   assert_eq!(endpoint.events[0], inboxjot::WebhookEventType::Unknown);
   assert_eq!(endpoint.status, inboxjot::EndpointStatus::Unknown);
+}
+
+fn webhook_delivery_page() -> Value {
+  let item = json!({
+      "delivery_id": "whd_1",
+      "event_id": "evt_1",
+      "event_type": "email.delivered",
+      "endpoint_id": "wh_1",
+      "email_id": "eml_1",
+      "status": 200,
+      "attempt": 1,
+      "duration_ms": 81,
+      "created_at": AT,
+      "last_attempt_at": AT,
+      "next_attempt_at": null,
+      "endpoint_name": "Ops"
+  });
+
+  json!({ "next_cursor": "c2", "prev_cursor": null, "data": [item] })
+}
+
+fn webhook_delivery_detail() -> Value {
+  json!({
+      "delivery_id": "whd_1",
+      "event_id": "evt_1",
+      "event_type": "email.delivered",
+      "email_id": "eml_1",
+      "endpoint_id": "wh_1",
+      "endpoint_name": null,
+      "endpoint_url": null,
+      "payload": "{\"id\":\"evt_1\"}",
+      "created_at": AT,
+      "next_attempt_at": null,
+      "headers": {
+          "Content-Type": "application/json",
+          "User-Agent": "Inboxjot-Webhooks/1.0",
+          "webhook-id": "evt_1",
+          "webhook-timestamp": "1792582928",
+          "webhook-signature": "v1,K5oZfzN95Z9UVu1EsfQmfVNQhnkZ2pj9o9NDN/H/pI4="
+      },
+      "attempts": [
+          {
+              "attempt": 1,
+              "status": 503,
+              "duration_ms": 410,
+              "error": "Service Unavailable",
+              "response_body": "unavailable",
+              "attempted_at": AT
+          },
+          {
+              "attempt": 2,
+              "status": 200,
+              "duration_ms": 81,
+              "error": "",
+              "response_body": "ok",
+              "attempted_at": AT
+          }
+      ]
+  })
+}
+
+#[tokio::test]
+async fn maps_webhook_delivery_methods_to_routes() {
+  let mock = start_mock(replies(vec![
+    webhook_delivery_page(),
+    webhook_delivery_detail(),
+    json!({ "delivery_id": "whd_2" }),
+  ]))
+  .await;
+
+  let client = mock.client();
+  let params = inboxjot::ListWebhookDeliveries {
+    endpoint_id: Some("wh_1".into()),
+    event_type: Some("email.delivered,email.bounced".into()),
+    outcome: Some("failed".into()),
+    query: Some("evt_1".into()),
+    direction: Some(inboxjot::SortDirection::Asc),
+    after: Some("c1".into()),
+    before: Some("c0".into()),
+    per_page: Some(10),
+  };
+
+  let page = client.webhook_deliveries().list(&params).await.unwrap();
+  assert_eq!(page.data[0].endpoint_name.as_deref(), Some("Ops"));
+  let detail = client.webhook_deliveries().get("whd_1").await.unwrap();
+  assert_eq!(detail.attempts.len(), 2);
+  let replayed = client
+    .webhook_deliveries()
+    .idempotency_key("replay-1")
+    .replay("whd_1")
+    .await
+    .unwrap();
+  assert_eq!(replayed.delivery_id, "whd_2");
+
+  assert_routes(
+    &mock,
+    &[
+      (
+        "GET",
+        "/v1/webhook-deliveries?endpoint_id=wh_1&event_type=email.delivered%2Cemail.bounced&outcome=failed&query=evt_1&direction=asc&after=c1&before=c0&per_page=10",
+      ),
+      ("GET", "/v1/webhook-deliveries/whd_1"),
+      ("POST", "/v1/webhook-deliveries/whd_1/replay"),
+    ],
+  );
+
+  let requests = mock.requests();
+  assert_eq!(requests[2].body, "");
+  assert_eq!(requests[2].header("idempotency-key"), Some("replay-1"));
+}
+
+#[test]
+fn decodes_webhook_deliveries() {
+  let page: inboxjot::WebhookDeliveryPage =
+    serde_json::from_value(webhook_delivery_page()).unwrap();
+  assert_eq!(page.data[0].status, 200);
+  assert_eq!(page.data[0].next_attempt_at, None);
+  assert_eq!(page.next_cursor.as_deref(), Some("c2"));
+  assert_eq!(page.prev_cursor, None);
+
+  let detail: inboxjot::WebhookDeliveryDetail =
+    serde_json::from_value(webhook_delivery_detail()).unwrap();
+  assert_eq!(detail.endpoint_name, None);
+  assert_eq!(detail.endpoint_url, None);
+  assert_eq!(detail.payload, r#"{"id":"evt_1"}"#);
+  assert_eq!(detail.headers.content_type, "application/json");
+  assert_eq!(detail.headers.user_agent, "Inboxjot-Webhooks/1.0");
+  assert_eq!(detail.headers.webhook_id, "evt_1");
+  assert_eq!(detail.headers.webhook_timestamp, "1792582928");
+  assert!(detail.headers.webhook_signature.starts_with("v1,"));
+  assert_eq!(detail.attempts[0].status, 503);
+  assert_eq!(detail.attempts[0].error, "Service Unavailable");
+  assert_eq!(detail.attempts[1].response_body, "ok");
+}
+
+fn api_key_page() -> Value {
+  let item = json!({
+      "id": "api_1",
+      "name": "Production",
+      "prefix": "ibx",
+      "short_token": "Q2pX7aN4",
+      "created_at": AT,
+      "last_used_at": null,
+      "status": "active",
+      "permission": "custom",
+      "scopes": ["emails:write", "contacts:read"],
+      "domain_id": null,
+      "domain_name": null,
+      "expires_at": null
+  });
+
+  json!({ "data": [item], "prev_cursor": null, "next_cursor": "c2", "total": 3 })
+}
+
+fn api_key_detail() -> Value {
+  json!({
+      "id": "api_1",
+      "name": "Production",
+      "prefix": "ibx",
+      "short_token": "Q2pX7aN4",
+      "created_at": AT,
+      "last_used_at": AT,
+      "status": "inactive",
+      "permission": "tracking",
+      "scopes": [],
+      "domain_id": "dom_1",
+      "ip_allowlist": ["203.0.113.10"],
+      "allowed_events": ["signed_up"],
+      "expires_at": null,
+      "creator_name": null,
+      "previous_short_token": "Hk3Lm9Qz",
+      "previous_expires_at": AT,
+      "domain_name": "acme.dev",
+      "sent_last_30_days": 1204,
+      "delivered_last_30_days": 1196,
+      "bounced_last_30_days": 3,
+      "requests_last_30_days": 5_000_000_000_u64,
+      "errors_last_30_days": 4,
+      "requests_per_second": 10,
+      "recent_emails": [{
+          "id": "eml_1",
+          "to": ["ada@example.com"],
+          "subject": "Your receipt",
+          "status": "delivered",
+          "created_at": AT
+      }],
+      "recent_requests": [{
+          "request_id": "req_1",
+          "method": "POST",
+          "path": "/v1/emails",
+          "status": 200,
+          "duration_ms": 48,
+          "ip_address": "203.0.113.10",
+          "occurred_at": AT
+      }]
+  })
+}
+
+#[tokio::test]
+async fn maps_api_key_methods_to_routes() {
+  let mock = start_mock(replies(vec![api_key_page(), api_key_detail()])).await;
+
+  let client = mock.client();
+  let params = inboxjot::ListApiKeys {
+    query: Some("prod".into()),
+    after: Some("c1".into()),
+    before: Some("c0".into()),
+    per_page: Some(10),
+  };
+
+  let page = client.api_keys().list(&params).await.unwrap();
+  assert_eq!(page.total, 3);
+  let detail = client.api_keys().get("api_1").await.unwrap();
+  assert_eq!(detail.recent_emails[0].id, "eml_1");
+
+  assert_routes(
+    &mock,
+    &[
+      ("GET", "/v1/api-keys?query=prod&after=c1&before=c0&per_page=10"),
+      ("GET", "/v1/api-keys/api_1"),
+    ],
+  );
+}
+
+#[test]
+fn decodes_api_keys() {
+  let page: inboxjot::ApiKeyPage = serde_json::from_value(api_key_page()).unwrap();
+  let item = &page.data[0];
+  assert_eq!(item.status, inboxjot::ApiKeyStatus::Active);
+  assert_eq!(item.permission, inboxjot::ApiKeyPermission::Custom);
+  assert_eq!(
+    item.scopes,
+    [inboxjot::ApiKeyScope::EmailsWrite, inboxjot::ApiKeyScope::ContactsRead]
+  );
+  assert_eq!(item.domain_name, None);
+  assert_eq!(item.last_used_at, None);
+  assert_eq!(page.next_cursor.as_deref(), Some("c2"));
+
+  let detail: inboxjot::ApiKeyDetail = serde_json::from_value(api_key_detail()).unwrap();
+  assert_eq!(detail.status, inboxjot::ApiKeyStatus::Inactive);
+  assert_eq!(detail.permission, inboxjot::ApiKeyPermission::Tracking);
+  assert_eq!(detail.ip_allowlist, ["203.0.113.10"]);
+  assert_eq!(detail.allowed_events, ["signed_up"]);
+  assert_eq!(detail.creator_name, None);
+  assert_eq!(detail.domain_name.as_deref(), Some("acme.dev"));
+  assert_eq!(detail.previous_short_token.as_deref(), Some("Hk3Lm9Qz"));
+  assert_eq!(detail.requests_last_30_days, 5_000_000_000);
+  assert_eq!(detail.requests_per_second, 10);
+  assert_eq!(detail.recent_emails[0].status, inboxjot::EmailStatus::Delivered);
+  assert_eq!(detail.recent_requests[0].duration_ms, 48);
+
+  let mut new_values = api_key_page();
+  new_values["data"][0]["status"] = json!("revoked");
+  new_values["data"][0]["permission"] = json!("billing");
+  new_values["data"][0]["scopes"] = json!(["billing:read"]);
+  let page: inboxjot::ApiKeyPage = serde_json::from_value(new_values).unwrap();
+  assert_eq!(page.data[0].status, inboxjot::ApiKeyStatus::Unknown);
+  assert_eq!(page.data[0].permission, inboxjot::ApiKeyPermission::Unknown);
+  assert_eq!(page.data[0].scopes, [inboxjot::ApiKeyScope::Unknown]);
+}
+
+fn contact_import() -> Value {
+  json!({
+      "id": "imp_1",
+      "workspace_id": "ws_1",
+      "file_name": "contacts.csv",
+      "file_key": "imports/ws_1/1.csv",
+      "mapping": { "Email": "email", "First name": "first_name", "Notes": null },
+      "status": "completed",
+      "total_rows": 3,
+      "processed_rows": 3,
+      "created_count": 2,
+      "updated_count": 0,
+      "skipped_count": 1,
+      "errors": [{ "row": 3, "email": "", "reason": "Not a valid email address" }],
+      "creator_id": "usr_1",
+      "completed_at": AT,
+      "created_at": AT,
+      "updated_at": AT,
+      "segment_id": null,
+      "topic_id": "top_1"
+  })
+}
+
+#[tokio::test]
+async fn maps_contact_import_methods_to_routes() {
+  let target =
+    json!({ "upload_url": "https://r2.example/put?sig=1", "key": "imports/1" });
+  let mock = start_mock(vec![
+    reply(200, json!([contact_import()])),
+    reply(200, target),
+    reply(201, contact_import()),
+    reply(200, contact_import()),
+  ])
+  .await;
+
+  let client = mock.client();
+  let upload =
+    inboxjot::CreateImportUploadUrl { content_type: "text/csv".into(), size: 2_048 };
+  let mapping =
+    [("Email".to_owned(), Some("email".to_owned())), ("Notes".to_owned(), None)];
+  let import = inboxjot::CreateContactImport {
+    file_key: "imports/1".into(),
+    file_name: "contacts.csv".into(),
+    total_rows: 3,
+    mapping: mapping.into(),
+    segment_id: Some("customers".into()),
+    topic_id: Some("top_1".into()),
+    topic_consent: Some(true),
+  };
+
+  let imports = client.contact_imports().list().await.unwrap();
+  assert_eq!(imports[0].id, "imp_1");
+  let target = client
+    .contact_imports()
+    .idempotency_key("k1")
+    .create_upload_url(&upload)
+    .await
+    .unwrap();
+  assert_eq!(target.upload_url, "https://r2.example/put?sig=1");
+  assert_eq!(target.key, "imports/1");
+  let created = client
+    .contact_imports()
+    .idempotency_key("k2")
+    .create(&import)
+    .await
+    .unwrap();
+  assert_eq!(created.topic_id.as_deref(), Some("top_1"));
+  client.contact_imports().get("imp_1").await.unwrap();
+
+  assert_routes(
+    &mock,
+    &[
+      ("GET", "/v1/contact-imports"),
+      ("POST", "/v1/contact-imports/presign"),
+      ("POST", "/v1/contact-imports"),
+      ("GET", "/v1/contact-imports/imp_1"),
+    ],
+  );
+
+  let requests = mock.requests();
+  assert_eq!(requests[1].json(), json!({ "content_type": "text/csv", "size": 2_048 }));
+  assert_eq!(requests[1].header("idempotency-key"), Some("k1"));
+  assert_eq!(
+    requests[2].json(),
+    json!({
+        "file_key": "imports/1",
+        "file_name": "contacts.csv",
+        "total_rows": 3,
+        "mapping": { "Email": "email", "Notes": null },
+        "segment_id": "customers",
+        "topic_id": "top_1",
+        "topic_consent": true
+    })
+  );
+  assert_eq!(requests[2].header("idempotency-key"), Some("k2"));
+
+  let plain = inboxjot::CreateContactImport {
+    file_key: "imports/2".into(),
+    file_name: "more.csv".into(),
+    total_rows: 1,
+    ..Default::default()
+  };
+  assert_eq!(
+    serde_json::to_value(&plain).unwrap(),
+    json!({
+        "file_key": "imports/2",
+        "file_name": "more.csv",
+        "total_rows": 1,
+        "mapping": {}
+    })
+  );
+}
+
+#[test]
+fn decodes_contact_imports() {
+  let import: inboxjot::ContactImport = serde_json::from_value(contact_import()).unwrap();
+  assert_eq!(import.status, "completed");
+  assert_eq!(import.file_key.as_deref(), Some("imports/ws_1/1.csv"));
+  assert_eq!(import.mapping["Email"].as_deref(), Some("email"));
+  assert_eq!(import.mapping["Notes"], None);
+  assert_eq!(import.skipped_count, 1);
+  assert_eq!(import.errors[0].row, 3);
+  assert_eq!(import.errors[0].reason, "Not a valid email address");
+  assert_eq!(import.segment_id, None);
+  assert_eq!(import.completed_at.as_deref(), Some(AT));
+
+  let mut queued = contact_import();
+  queued["file_key"] = json!(null);
+  queued["completed_at"] = json!(null);
+  let import: inboxjot::ContactImport = serde_json::from_value(queued).unwrap();
+  assert_eq!(import.file_key, None);
+  assert_eq!(import.completed_at, None);
+}
+
+fn contact_properties() -> Value {
+  json!([
+      {
+          "id": "cpr_1",
+          "workspace_id": "ws_1",
+          "key": "plan",
+          "label": "Plan",
+          "type": "choice",
+          "options": ["free", "pro"],
+          "created_at": AT,
+          "updated_at": AT
+      },
+      {
+          "id": "cpr_2",
+          "workspace_id": "ws_1",
+          "key": "seats",
+          "label": "Seats",
+          "type": "number",
+          "options": null,
+          "created_at": AT,
+          "updated_at": AT
+      },
+      {
+          "id": "cpr_3",
+          "workspace_id": "ws_1",
+          "key": "home",
+          "label": "Home",
+          "type": "location",
+          "options": null,
+          "created_at": AT,
+          "updated_at": AT
+      }
+  ])
+}
+
+#[tokio::test]
+async fn lists_contact_properties() {
+  let mock = start_mock(replies(vec![contact_properties()])).await;
+
+  let properties = mock.client().contact_properties().list().await.unwrap();
+  assert_eq!(properties.len(), 3);
+  assert_eq!(properties[0].key, "plan");
+  assert_eq!(properties[0].kind, inboxjot::ContactPropertyType::Choice);
+  assert_eq!(
+    properties[0].options.as_deref(),
+    Some(&["free".to_owned(), "pro".to_owned()][..])
+  );
+  assert_eq!(properties[1].kind, inboxjot::ContactPropertyType::Number);
+  assert_eq!(properties[1].options, None);
+  assert_eq!(properties[2].kind, inboxjot::ContactPropertyType::Unknown);
+
+  assert_routes(&mock, &[("GET", "/v1/contact-properties")]);
+}
+
+fn export() -> Value {
+  json!({
+      "id": "exp_1",
+      "kind": "contacts",
+      "status": "queued",
+      "file_name": "contacts-acme-2026-10-14.csv",
+      "row_count": 0,
+      "error": null,
+      "created_at": AT,
+      "completed_at": null,
+      "download_url": null
+  })
+}
+
+#[tokio::test]
+async fn maps_export_methods_to_routes() {
+  let mock = start_mock(vec![
+    reply(200, json!([export()])),
+    reply(201, export()),
+    reply(200, export()),
+  ])
+  .await;
+
+  let client = mock.client();
+  let contacts = inboxjot::CreateExport::Contacts(inboxjot::ContactExportFilters {
+    status: Some(inboxjot::ContactStatus::Subscribed),
+    segment_id: Some("seg_1".into()),
+    query: None,
+  });
+
+  let exports = client.exports().list().await.unwrap();
+  assert_eq!(exports[0].id, "exp_1");
+  let created = client
+    .exports()
+    .idempotency_key("k1")
+    .create(&contacts)
+    .await
+    .unwrap();
+  assert_eq!(created.status, "queued");
+  client.exports().get("exp_1").await.unwrap();
+
+  assert_routes(
+    &mock,
+    &[("GET", "/v1/exports"), ("POST", "/v1/exports"), ("GET", "/v1/exports/exp_1")],
+  );
+
+  let requests = mock.requests();
+  assert_eq!(
+    requests[1].json(),
+    json!({
+        "kind": "contacts",
+        "filters": { "status": "subscribed", "segment_id": "seg_1" }
+    })
+  );
+  assert_eq!(requests[1].header("idempotency-key"), Some("k1"));
+}
+
+#[test]
+fn builds_each_kind_of_export() {
+  use inboxjot::CreateExport;
+
+  let every_contact = CreateExport::Contacts(inboxjot::ContactExportFilters::default());
+  assert_eq!(
+    serde_json::to_value(&every_contact).unwrap(),
+    json!({ "kind": "contacts", "filters": {} })
+  );
+
+  let emails = CreateExport::Emails(inboxjot::EmailExportFilters {
+    query: Some("receipt".into()),
+    status: Some("delivered,opened".into()),
+    status_op: Some("not".into()),
+    source: Some(inboxjot::EmailSource::Api),
+    sent_after: Some(AT.into()),
+    sent_before: Some(AT.into()),
+    sort: Some("to".into()),
+    direction: Some("asc".into()),
+    format: Some("json".into()),
+    ids: Some(vec!["eml_1".into()]),
+  });
+  assert_eq!(
+    serde_json::to_value(&emails).unwrap(),
+    json!({
+        "kind": "emails",
+        "filters": {
+            "query": "receipt",
+            "status": "delivered,opened",
+            "status_op": "not",
+            "source": "api",
+            "sent_after": AT,
+            "sent_before": AT,
+            "sort": "to",
+            "direction": "asc",
+            "format": "json",
+            "ids": ["eml_1"]
+        }
+    })
+  );
+
+  let suppressions = CreateExport::Suppressions(inboxjot::SuppressionExportFilters {
+    reason: Some("bounce".into()),
+    query: Some("example.com".into()),
+  });
+  assert_eq!(
+    serde_json::to_value(&suppressions).unwrap(),
+    json!({
+        "kind": "suppressions",
+        "filters": { "reason": "bounce", "query": "example.com" }
+    })
+  );
+
+  let logs = CreateExport::Logs(inboxjot::LogExportFilters {
+    outcome: Some("failed".into()),
+    api_key_id: Some("api_1".into()),
+    query: Some("/v1/emails".into()),
+  });
+  assert_eq!(
+    serde_json::to_value(&logs).unwrap(),
+    json!({
+        "kind": "logs",
+        "filters": { "outcome": "failed", "api_key_id": "api_1", "query": "/v1/emails" }
+    })
+  );
+
+  let audit = CreateExport::AuditEvents(inboxjot::AuditExportFilters {
+    category: Some("members".into()),
+    query: Some("invite".into()),
+  });
+  assert_eq!(
+    serde_json::to_value(&audit).unwrap(),
+    json!({
+        "kind": "audit_events",
+        "filters": { "category": "members", "query": "invite" }
+    })
+  );
+
+  let deliveries =
+    CreateExport::WebhookDeliveries(inboxjot::WebhookDeliveryExportFilters {
+      endpoint_id: Some("wh_1,wh_2".into()),
+      event_type: Some("email.bounced".into()),
+      query: Some("evt_1".into()),
+      outcome: Some("retrying".into()),
+    });
+  assert_eq!(
+    serde_json::to_value(&deliveries).unwrap(),
+    json!({
+        "kind": "webhook_deliveries",
+        "filters": {
+            "endpoint_id": "wh_1,wh_2",
+            "event_type": "email.bounced",
+            "query": "evt_1",
+            "outcome": "retrying"
+        }
+    })
+  );
+
+  let analytics = CreateExport::Analytics(inboxjot::AnalyticsExportFilters {
+    from: Some("2026-10-01".into()),
+    to: Some("2026-10-31".into()),
+    timezone: Some("Europe/Berlin".into()),
+    domain_ids: Some(vec!["dom_1".into()]),
+    email_kind: Some("campaign".into()),
+    email_source: Some("campaign".into()),
+  });
+  assert_eq!(
+    serde_json::to_value(&analytics).unwrap(),
+    json!({
+        "kind": "analytics",
+        "filters": {
+            "from": "2026-10-01",
+            "to": "2026-10-31",
+            "timezone": "Europe/Berlin",
+            "domain_ids": ["dom_1"],
+            "email_kind": "campaign",
+            "email_source": "campaign"
+        }
+    })
+  );
+
+  let messages = CreateExport::Messages(inboxjot::MessageExportFilters {
+    status: Some("stored,held".into()),
+    inbox_id: Some("inb_1".into()),
+    search: Some("refund".into()),
+    tag: Some("triaged".into()),
+  });
+  assert_eq!(
+    serde_json::to_value(&messages).unwrap(),
+    json!({
+        "kind": "messages",
+        "filters": {
+            "status": "stored,held",
+            "inbox_id": "inb_1",
+            "search": "refund",
+            "tag": "triaged"
+        }
+    })
+  );
+}
+
+#[test]
+fn decodes_exports() {
+  let queued: inboxjot::Export = serde_json::from_value(export()).unwrap();
+  assert_eq!(queued.kind, "contacts");
+  assert_eq!(queued.row_count, 0);
+  assert_eq!(queued.error, None);
+  assert_eq!(queued.completed_at, None);
+  assert_eq!(queued.download_url, None);
+
+  let mut completed = export();
+  completed["status"] = json!("completed");
+  completed["row_count"] = json!(3230);
+  completed["completed_at"] = json!(AT);
+  completed["download_url"] = json!("https://files.example/exp_1?sig=1");
+  let completed: inboxjot::Export = serde_json::from_value(completed).unwrap();
+  assert_eq!(completed.status, "completed");
+  assert_eq!(completed.row_count, 3230);
+  assert_eq!(completed.completed_at.as_deref(), Some(AT));
+  assert_eq!(
+    completed.download_url.as_deref(),
+    Some("https://files.example/exp_1?sig=1")
+  );
+
+  let mut failed = export();
+  failed["status"] = json!("failed");
+  failed["error"] = json!("The export took too long");
+  let failed: inboxjot::Export = serde_json::from_value(failed).unwrap();
+  assert_eq!(failed.error.as_deref(), Some("The export took too long"));
+}
+
+fn log_page() -> Value {
+  let item = json!({
+      "request_id": "req_1",
+      "method": "POST",
+      "path": "/v1/emails",
+      "status": 422,
+      "summary": "",
+      "api_key_id": "api_1",
+      "occurred_at": AT,
+      "duration_ms": 12,
+      "error_name": "validation_error",
+      "error_message": "The to field is required",
+      "api_key_name": "Production",
+      "caller_kind": "key"
+  });
+
+  json!({ "next_cursor": "req_0", "prev_cursor": null, "data": [item] })
+}
+
+fn log_detail() -> Value {
+  json!({
+      "request_id": "req_1",
+      "method": "POST",
+      "path": "/v1/emails",
+      "status": 200,
+      "summary": "Queued an email to ada@example.com",
+      "api_key_id": "api_1",
+      "occurred_at": AT,
+      "duration_ms": 84,
+      "resource_id": "eml_1",
+      "request_body": "{\"to\":\"ada@example.com\"}",
+      "response_body": "{\"id\":\"eml_1\"}",
+      "response_size": 14,
+      "ip_address": "203.0.113.7",
+      "api_key_name": null,
+      "caller_kind": null
+  })
+}
+
+#[tokio::test]
+async fn maps_log_methods_to_routes() {
+  let mock = start_mock(replies(vec![log_page(), log_detail()])).await;
+
+  let client = mock.client();
+  let params = inboxjot::ListLogs {
+    outcome: Some(inboxjot::LogOutcome::Failed),
+    api_key_id: Some("api_1".into()),
+    query: Some("emails".into()),
+    direction: Some(inboxjot::SortDirection::Asc),
+    after: Some("c1".into()),
+    before: Some("c0".into()),
+    per_page: Some(10),
+  };
+
+  let page = client.logs().list(&params).await.unwrap();
+  assert_eq!(page.data[0].error_name, "validation_error");
+  let detail = client.logs().get("req_1").await.unwrap();
+  assert_eq!(detail.resource_id, "eml_1");
+
+  assert_routes(
+    &mock,
+    &[
+      (
+        "GET",
+        "/v1/logs?outcome=failed&api_key_id=api_1&query=emails&direction=asc&after=c1&before=c0&per_page=10",
+      ),
+      ("GET", "/v1/logs/req_1"),
+    ],
+  );
+
+  let succeeded = inboxjot::ListLogs {
+    outcome: Some(inboxjot::LogOutcome::Succeeded),
+    ..Default::default()
+  };
+  assert_eq!(
+    serde_json::to_value(&succeeded).unwrap(),
+    json!({ "outcome": "succeeded" })
+  );
+}
+
+#[test]
+fn decodes_logs() {
+  let page: inboxjot::LogPage = serde_json::from_value(log_page()).unwrap();
+  let log = &page.data[0];
+  assert_eq!(log.status, 422);
+  assert_eq!(log.summary, "");
+  assert_eq!(log.duration_ms, 12);
+  assert_eq!(log.error_message, "The to field is required");
+  assert_eq!(log.api_key_name.as_deref(), Some("Production"));
+  assert_eq!(log.caller_kind, Some(inboxjot::LogCallerKind::Key));
+  assert_eq!(page.next_cursor.as_deref(), Some("req_0"));
+  assert_eq!(page.prev_cursor, None);
+
+  let detail: inboxjot::LogDetail = serde_json::from_value(log_detail()).unwrap();
+  assert_eq!(detail.request_body, r#"{"to":"ada@example.com"}"#);
+  assert_eq!(detail.response_body, r#"{"id":"eml_1"}"#);
+  assert_eq!(detail.response_size, 14);
+  assert_eq!(detail.ip_address, "203.0.113.7");
+  assert_eq!(detail.api_key_name, None);
+  assert_eq!(detail.caller_kind, None);
+
+  let mut callers = log_page();
+  callers["data"][0]["caller_kind"] = json!("app");
+  let page: inboxjot::LogPage = serde_json::from_value(callers.clone()).unwrap();
+  assert_eq!(page.data[0].caller_kind, Some(inboxjot::LogCallerKind::App));
+  callers["data"][0]["caller_kind"] = json!("agent");
+  let page: inboxjot::LogPage = serde_json::from_value(callers).unwrap();
+  assert_eq!(page.data[0].caller_kind, Some(inboxjot::LogCallerKind::Unknown));
+}
+
+fn stat_totals(sent: u64) -> Value {
+  json!({
+      "sent": sent,
+      "delivered": 118,
+      "opened": 64,
+      "clicked": 21,
+      "bounced": 1,
+      "soft_bounced": 2,
+      "complained": 0,
+      "unsubscribed": 3
+  })
+}
+
+fn stats_report() -> Value {
+  let mut day = stat_totals(120);
+  day["day"] = json!("2026-10-14");
+
+  json!({
+      "from": "2026-10-14",
+      "to": "2026-10-14",
+      "tz": "Europe/Berlin",
+      "stats": [day.clone()],
+      "total": stat_totals(120),
+      "previous": {
+          "from": "2026-10-13",
+          "to": "2026-10-13",
+          "stats": [day],
+          "total": stat_totals(90)
+      },
+      "domains": [{ "domain_id": "dom_1", "sent": 120 }],
+      "links": [{ "url": "https://acme.dev/pricing", "clicks": 18 }],
+      "sources": { "api": 70, "campaign": 50 },
+      "refreshed_at": AT
+  })
+}
+
+#[tokio::test]
+async fn gets_stats_with_query_params() {
+  let mock = start_mock(replies(vec![stats_report(), stats_report()])).await;
+
+  let client = mock.client();
+  let params = inboxjot::GetStats {
+    from: "2026-10-14".into(),
+    to: "2026-10-14".into(),
+    tz: Some("Europe/Berlin".into()),
+    domain_ids: Some("dom_1,dom_2".into()),
+    kind: Some("campaign".into()),
+    source: Some("campaign".into()),
+    compare: Some(true),
+  };
+  let range = inboxjot::GetStats {
+    from: "2026-10-01".into(),
+    to: "2026-10-31".into(),
+    ..Default::default()
+  };
+
+  let report = client.stats().get(&params).await.unwrap();
+  assert_eq!(report.total.sent, 120);
+  client.stats().get(&range).await.unwrap();
+
+  assert_routes(
+    &mock,
+    &[
+      (
+        "GET",
+        "/v1/stats?from=2026-10-14&to=2026-10-14&tz=Europe%2FBerlin&domain_ids=dom_1%2Cdom_2&kind=campaign&source=campaign&compare=true",
+      ),
+      ("GET", "/v1/stats?from=2026-10-01&to=2026-10-31"),
+    ],
+  );
+}
+
+#[test]
+fn decodes_stats() {
+  let report: inboxjot::StatsReport = serde_json::from_value(stats_report()).unwrap();
+  assert_eq!(report.tz, "Europe/Berlin");
+  assert_eq!(report.stats[0].day, "2026-10-14");
+  assert_eq!(report.stats[0].totals.sent, 120);
+  assert_eq!(report.total.delivered, 118);
+  assert_eq!(report.total.opened, 64);
+  assert_eq!(report.total.clicked, 21);
+  assert_eq!(report.total.bounced, 1);
+  assert_eq!(report.total.soft_bounced, 2);
+  assert_eq!(report.total.complained, 0);
+  assert_eq!(report.total.unsubscribed, 3);
+  assert_eq!(report.domains[0].domain_id, "dom_1");
+  assert_eq!(report.domains[0].sent, 120);
+  assert_eq!(report.links[0].url, "https://acme.dev/pricing");
+  assert_eq!(report.links[0].clicks, 18);
+  assert_eq!(report.sources["api"], 70);
+  assert_eq!(report.sources["campaign"], 50);
+  assert_eq!(report.refreshed_at, AT);
+
+  let previous = report.previous.unwrap();
+  assert_eq!(previous.from, "2026-10-13");
+  assert_eq!(previous.stats[0].totals.sent, 120);
+  assert_eq!(previous.total.sent, 90);
+
+  let mut alone = stats_report();
+  alone["previous"] = json!(null);
+  let report: inboxjot::StatsReport = serde_json::from_value(alone).unwrap();
+  assert_eq!(report.previous, None);
+}
+
+fn suppression_page() -> Value {
+  let bounce = json!({
+      "id": "sup_1",
+      "email": "ada@example.com",
+      "reason": "bounce",
+      "scope": "all",
+      "expires_at": null,
+      "details": "550 5.1.1 The mailbox does not exist",
+      "source": "api",
+      "creator_name": null,
+      "source_email_id": "eml_1",
+      "created_at": AT
+  });
+  let manual = json!({
+      "id": "sup_2",
+      "email": "grace@example.com",
+      "reason": "manual",
+      "scope": "marketing",
+      "expires_at": AT,
+      "details": null,
+      "source": null,
+      "creator_name": "Ada",
+      "source_email_id": null,
+      "created_at": AT
+  });
+
+  json!({ "data": [bounce, manual], "prev_cursor": null, "next_cursor": "c2" })
+}
+
+#[tokio::test]
+async fn maps_suppression_methods_to_routes() {
+  let mock = start_mock(replies(vec![
+    suppression_page(),
+    json!({ "added": 1, "skipped": 1 }),
+    status_ok(),
+  ]))
+  .await;
+
+  let client = mock.client();
+  let params = inboxjot::ListSuppressions {
+    reason: Some(inboxjot::SuppressionReason::Complaint),
+    query: Some("example.com".into()),
+    sort: Some("email".into()),
+    direction: Some(inboxjot::SortDirection::Asc),
+    after: Some("c1".into()),
+    before: Some("c0".into()),
+    per_page: Some(10),
+  };
+  let create = inboxjot::CreateSuppressions {
+    emails: vec!["ada@example.com".into(), "grace@example.com".into()],
+  };
+
+  let page = client.suppressions().list(&params).await.unwrap();
+  assert_eq!(page.data.len(), 2);
+  let added = client
+    .suppressions()
+    .idempotency_key("k1")
+    .create(&create)
+    .await
+    .unwrap();
+  assert_eq!(added.added, 1);
+  assert_eq!(added.skipped, 1);
+  client
+    .suppressions()
+    .idempotency_key("k2")
+    .delete("sup_1")
+    .await
+    .unwrap();
+
+  assert_routes(
+    &mock,
+    &[
+      (
+        "GET",
+        "/v1/suppressions?reason=complaint&query=example.com&sort=email&direction=asc&after=c1&before=c0&per_page=10",
+      ),
+      ("POST", "/v1/suppressions"),
+      ("DELETE", "/v1/suppressions/sup_1"),
+    ],
+  );
+
+  let requests = mock.requests();
+  assert_eq!(
+    requests[1].json(),
+    json!({ "emails": ["ada@example.com", "grace@example.com"] })
+  );
+  assert_eq!(requests[1].header("idempotency-key"), Some("k1"));
+  assert_eq!(requests[2].header("idempotency-key"), Some("k2"));
+}
+
+#[test]
+fn decodes_suppressions() {
+  let page: inboxjot::SuppressionPage =
+    serde_json::from_value(suppression_page()).unwrap();
+  let bounce = &page.data[0];
+  assert_eq!(bounce.reason, inboxjot::SuppressionReason::Bounce);
+  assert_eq!(bounce.scope, inboxjot::SuppressionScope::All);
+  assert_eq!(bounce.source, Some(inboxjot::SuppressionSource::Api));
+  assert_eq!(bounce.details.as_deref(), Some("550 5.1.1 The mailbox does not exist"));
+  assert_eq!(bounce.source_email_id.as_deref(), Some("eml_1"));
+  assert_eq!(bounce.expires_at, None);
+  assert_eq!(bounce.creator_name, None);
+
+  let manual = &page.data[1];
+  assert_eq!(manual.reason, inboxjot::SuppressionReason::Manual);
+  assert_eq!(manual.scope, inboxjot::SuppressionScope::Marketing);
+  assert_eq!(manual.source, None);
+  assert_eq!(manual.creator_name.as_deref(), Some("Ada"));
+  assert_eq!(manual.expires_at.as_deref(), Some(AT));
+  assert_eq!(page.next_cursor.as_deref(), Some("c2"));
+
+  let mut new_values = suppression_page();
+  new_values["data"][0]["reason"] = json!("blocklist");
+  new_values["data"][0]["scope"] = json!("transactional");
+  new_values["data"][0]["source"] = json!("import");
+  let page: inboxjot::SuppressionPage = serde_json::from_value(new_values).unwrap();
+  assert_eq!(page.data[0].reason, inboxjot::SuppressionReason::Unknown);
+  assert_eq!(page.data[0].scope, inboxjot::SuppressionScope::Unknown);
+  assert_eq!(page.data[0].source, Some(inboxjot::SuppressionSource::Unknown));
 }
 
 #[test]
@@ -2516,7 +3930,7 @@ async fn maps_automation_methods_to_routes() {
   let params = inboxjot::ListAutomations {
     query: Some("welcome".into()),
     status: Some("on,off".into()),
-    sort: Some(inboxjot::AutomationSort::Entered),
+    sort: Some("entered".into()),
     direction: Some(inboxjot::SortDirection::Asc),
     ..Default::default()
   };

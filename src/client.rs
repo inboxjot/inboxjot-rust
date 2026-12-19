@@ -10,21 +10,29 @@ use reqwest::{Method, Response, StatusCode, Url};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+use crate::api_keys::ApiKeys;
 use crate::automations::Automations;
 use crate::brands::Brands;
 use crate::campaigns::Campaigns;
+use crate::contact_imports::ContactImports;
+use crate::contact_properties::ContactProperties;
 use crate::contacts::Contacts;
 use crate::domains::Domains;
 use crate::emails::Emails;
 use crate::error::{ApiError, Error, ErrorName, Result};
 use crate::events::Events;
+use crate::exports::Exports;
 use crate::images::Images;
 use crate::inboxes::Inboxes;
+use crate::logs::Logs;
 use crate::messages::Messages;
 use crate::segments::Segments;
+use crate::stats::Stats;
+use crate::suppressions::Suppressions;
 use crate::templates::Templates;
 use crate::threads::Threads;
 use crate::topics::Topics;
+use crate::webhook_deliveries::WebhookDeliveries;
 use crate::webhook_endpoints::Webhooks;
 
 const DEFAULT_BASE_URL: &str = "https://api.inboxjot.com";
@@ -144,6 +152,46 @@ impl Inboxjot {
   /// Automations, to read them and turn them on and off.
   pub fn automations(&self) -> Automations<'_> {
     Automations::new(self)
+  }
+
+  /// The API keys of the workspace.
+  pub fn api_keys(&self) -> ApiKeys<'_> {
+    ApiKeys::new(self)
+  }
+
+  /// Imports of contacts from a CSV file.
+  pub fn contact_imports(&self) -> ContactImports<'_> {
+    ContactImports::new(self)
+  }
+
+  /// The custom fields of contacts.
+  pub fn contact_properties(&self) -> ContactProperties<'_> {
+    ContactProperties::new(self)
+  }
+
+  /// Exports of workspace data to a file.
+  pub fn exports(&self) -> Exports<'_> {
+    Exports::new(self)
+  }
+
+  /// The API requests of the workspace.
+  pub fn logs(&self) -> Logs<'_> {
+    Logs::new(self)
+  }
+
+  /// The daily counts of sent email.
+  pub fn stats(&self) -> Stats<'_> {
+    Stats::new(self)
+  }
+
+  /// The addresses that get no email.
+  pub fn suppressions(&self) -> Suppressions<'_> {
+    Suppressions::new(self)
+  }
+
+  /// The events sent to webhooks, and each try.
+  pub fn webhook_deliveries(&self) -> WebhookDeliveries<'_> {
+    WebhookDeliveries::new(self)
   }
 
   pub(crate) async fn send<T: DeserializeOwned>(
