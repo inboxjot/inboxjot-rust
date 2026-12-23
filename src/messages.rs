@@ -5,7 +5,7 @@ use crate::Inboxjot;
 use crate::client::NO_BODY;
 use crate::emails::QueuedEmail;
 use crate::error::Result;
-use crate::shared::{PageParams, StatusOk};
+use crate::shared::{PageParams, SortDirection, StatusOk};
 
 /// Received messages, their tags, notes and files. Get it with [`Inboxjot::messages`].
 ///
@@ -27,7 +27,7 @@ impl<'a> Messages<'a> {
     self
   }
 
-  /// Lists received messages, newest first.
+  /// Lists received messages, newest first unless `direction` is `asc`.
   pub async fn list(&self, params: &ListMessages) -> Result<InboundMessagePage> {
     let path = ["v1", "messages"];
     self
@@ -58,6 +58,13 @@ impl<'a> Messages<'a> {
   /// Releases a held message. Inboxjot delivers it like a new message.
   pub async fn release(&self, message_id: &str) -> Result<InboundMessageDetail> {
     let path = ["v1", "messages", message_id, "release"];
+    self.client.send(Method::POST, &path, NO_BODY, self.key()).await
+  }
+
+  /// Retries the delivery of a failed or retrying message to the current destination
+  /// of its inbox. A failed message gets one more try and no automatic retries.
+  pub async fn retry(&self, message_id: &str) -> Result<InboundMessageDetail> {
+    let path = ["v1", "messages", message_id, "retry"];
     self.client.send(Method::POST, &path, NO_BODY, self.key()).await
   }
 
@@ -171,6 +178,9 @@ pub struct ListMessages {
   /// Keeps messages with this tag.
   #[serde(skip_serializing_if = "Option::is_none")]
   pub tag: Option<String>,
+  /// The sort direction by received time. The API default is `desc`, newest first.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub direction: Option<SortDirection>,
 
   /// A `next_cursor` from the last page.
   #[serde(skip_serializing_if = "Option::is_none")]

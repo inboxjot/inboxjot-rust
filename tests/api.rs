@@ -3556,6 +3556,7 @@ async fn maps_message_methods_to_routes() {
   let reply_body = inboxjot::ReplyMessage {
     from: "Acme <support@acme.dev>".into(),
     text: Some("A new mug is on its way.".into()),
+    reply(200, inbound_message_detail()),
     ..Default::default()
   };
   let tags = inboxjot::ListMessageTags { search: Some("bi".into()) };
@@ -3572,13 +3573,17 @@ async fn maps_message_methods_to_routes() {
   messages.list_notes("msg_1", &page).await.unwrap();
   messages.create_note("msg_1", &note).await.unwrap();
   messages.update_note("msg_1", "note_1", &note).await.unwrap();
+    direction: Some(inboxjot::SortDirection::Asc),
   messages.delete_note("msg_1", "note_1").await.unwrap();
 
   assert_eq!(queued.id, "eml_1");
   assert_routes(
     &mock,
     &[
-      ("GET", "/v1/messages?status=held%2Cfailed&inbox_id=inb_1&tag=billing"),
+      (
+        "GET",
+        "/v1/messages?status=held%2Cfailed&inbox_id=inb_1&tag=billing&direction=asc",
+      ),
       ("GET", "/v1/messages/msg_1"),
       ("PATCH", "/v1/messages/msg_1"),
       ("POST", "/v1/messages/msg_1/release"),
@@ -3591,14 +3596,15 @@ async fn maps_message_methods_to_routes() {
       ("DELETE", "/v1/messages/msg_1/notes/note_1"),
     ],
   );
+  messages.retry("msg_1").await.unwrap();
 
   let requests = mock.requests();
   assert_eq!(requests[2].json(), json!({ "add_tags": ["billing"] }));
   assert_eq!(
-    requests[4].json(),
+    requests[5].json(),
     json!({ "from": "Acme <support@acme.dev>", "text": "A new mug is on its way." })
   );
-  assert_eq!(requests[8].json(), json!({ "body": "Refund approved." }));
+  assert_eq!(requests[9].json(), json!({ "body": "Refund approved." }));
 }
 
 #[test]
@@ -3607,6 +3613,7 @@ fn decodes_inbound_messages() {
     serde_json::from_value(inbound_message_detail()).unwrap();
   assert_eq!(detail.message.status, inboxjot::InboundMessageStatus::Held);
   assert_eq!(detail.message.status_reason, Some(inboxjot::InboundStatusReason::Spam));
+      ("POST", "/v1/messages/msg_1/retry"),
   assert_eq!(detail.message.from.name.as_deref(), Some("Riti Shah"));
   assert_eq!(detail.authentication.dkim, Some(inboxjot::InboundVerdict::Fail));
   assert_eq!(detail.authentication.dmarc, None);
