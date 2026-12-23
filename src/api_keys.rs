@@ -235,10 +235,6 @@ pub struct ApiKeyListItem {
   pub id: String,
   /// The key name.
   pub name: String,
-  /// The first part of the key, `ibx`.
-  pub prefix: String,
-  /// The second part of the key. It identifies the key and is not secret.
-  pub short_token: String,
 
   /// Whether the key works.
   pub status: ApiKeyStatus,
@@ -279,10 +275,6 @@ pub struct ApiKeyDetail {
   pub id: String,
   /// The key name.
   pub name: String,
-  /// The first part of the key, `ibx`.
-  pub prefix: String,
-  /// The second part of the key. It identifies the key and is not secret.
-  pub short_token: String,
   /// The name of the user who created the key.
   pub creator_name: Option<String>,
 
@@ -305,8 +297,6 @@ pub struct ApiKeyDetail {
 
   /// When the key stops working.
   pub expires_at: Option<String>,
-  /// The short token of the old key while it still works after a roll.
-  pub previous_short_token: Option<String>,
   /// When the old key stops working after a roll.
   pub previous_expires_at: Option<String>,
 
@@ -343,13 +333,8 @@ pub struct CreatedApiKey {
   pub creator_id: String,
   /// The key name.
   pub name: String,
-  /// The first part of the key, `ibx`.
-  pub prefix: String,
-  /// The second part of the key. It identifies the key and is not secret.
-  pub short_token: String,
-  /// The secret part of the key. Only this response holds it, so store it now.
-  /// The full key is `prefix_short_token_long_token`.
-  pub long_token: String,
+  /// The full key. Only this response holds it, so store it now.
+  pub token: String,
   /// The secret your server signs user tokens with, for a `Tracking` key. Only
   /// this response holds it, so store it now.
   pub signing_secret: Option<String>,
@@ -369,10 +354,6 @@ pub struct CreatedApiKey {
 
   /// When the key stops working.
   pub expires_at: Option<String>,
-  /// The short token of the key before a roll. `None` for a new key.
-  pub previous_short_token: Option<String>,
-  /// A hash of the secret part of the key before a roll. `None` for a new key.
-  pub previous_long_token: Option<String>,
   /// When the key before a roll stops working. `None` for a new key.
   pub previous_expires_at: Option<String>,
 
@@ -391,13 +372,8 @@ pub struct RolledApiKey {
   pub id: String,
   /// The key name.
   pub name: String,
-  /// The first part of the key, `ibx`.
-  pub prefix: String,
-  /// The new second part of the key.
-  pub short_token: String,
-  /// The new secret part of the key. Only this response holds it, so store it
-  /// now.
-  pub long_token: String,
+  /// The full new key. Only this response holds it, so store it now.
+  pub token: String,
   /// The secret your server signs user tokens with, for a `Tracking` key. Only
   /// this response holds it, so store it now.
   pub signing_secret: Option<String>,
