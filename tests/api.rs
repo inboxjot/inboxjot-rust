@@ -1804,7 +1804,8 @@ fn segment() -> Value {
                   "match": "any",
                   "rules": [{
                       "field": "event.order.completed",
-                      "operator": "happened",
+                      "operator": "within",
+                      "value": "30d",
                       "filter": {
                           "match": "all",
                           "rules": [

@@ -198,12 +198,6 @@ pub enum SegmentOperator {
   NotIn,
   AtLeast,
   Never,
-  Happened,
-  NotHappened,
-  Opened,
-  NotOpened,
-  Clicked,
-  NotClicked,
   #[serde(other)]
   Unknown,
 }
