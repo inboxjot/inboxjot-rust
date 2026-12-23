@@ -69,7 +69,7 @@ pub use self::contacts::{
 };
 pub use self::domains::{
   CreateDomain, Domain, DomainListItem, DomainPage, DomainReceiving, DomainRecord,
-  DomainStatus, DomainWarmup, Domains, RecordKind, TrackingStatus,
+  DomainStatus, Domains, RecordKind, TrackingStatus,
 };
 pub use self::emails::{
   Attachment, AttachmentInput, AttachmentList, BatchEmail, CanceledEmail, Email,
@@ -108,9 +108,9 @@ pub use self::messages::{
 };
 pub use self::segments::{
   AddedMembers, CreateSegment, ListSegmentMembers, ListSegments, RemovedMembers, Segment,
-  SegmentConditions, SegmentListItem, SegmentMatch, SegmentMember, SegmentMemberPage,
-  SegmentMembers, SegmentOperator, SegmentPage, SegmentRule, SegmentSort, SegmentType,
-  Segments, UpdateSegment,
+  SegmentCondition, SegmentConditions, SegmentListItem, SegmentMatch, SegmentMember,
+  SegmentMemberPage, SegmentMembers, SegmentOperator, SegmentPage, SegmentRule,
+  SegmentSort, SegmentType, Segments, UpdateSegment,
 };
 pub use self::shared::{
   CreateVersion, DocumentVersion, DocumentVersionDetail, DocumentVersionEditor,

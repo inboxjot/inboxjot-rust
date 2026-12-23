@@ -3,8 +3,8 @@ use std::sync::{Arc, Mutex};
 
 use inboxjot::{
   BatchEmail, CreateVersion, EraseContact, ErasureStatus, Error, ErrorName, Inboxjot,
-  SegmentMembers, SendCampaign, SendEmail, SendTestCampaign, UpdateContact, UpdateEmail,
-  UpdateVersion, UploadImage,
+  SegmentCondition, SegmentMembers, SendCampaign, SendEmail, SendTestCampaign,
+  UpdateContact, UpdateEmail, UpdateVersion, UploadImage,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -482,6 +482,7 @@ async fn updates_a_contact_by_email_and_clears_a_field() {
       "last_name": null,
       "status": "subscribed",
       "language": "en",
+      "timezone": "Asia/Dhaka",
       "properties": {},
       "segments": [],
       "topics": [{
@@ -514,6 +515,7 @@ async fn updates_a_contact_by_email_and_clears_a_field() {
   let update = UpdateContact {
     first_name: Some(Some("Ada".into())),
     last_name: Some(None),
+    timezone: Some(None),
     topics: Some(vec![topic]),
     brands: Some(vec![brand]),
     ..UpdateContact::default()
@@ -526,6 +528,7 @@ async fn updates_a_contact_by_email_and_clears_a_field() {
     .await
     .unwrap();
   assert_eq!(contact.first_name.as_deref(), Some("Ada"));
+  assert_eq!(contact.timezone.as_deref(), Some("Asia/Dhaka"));
   assert_eq!(contact.created_at, "2026-10-10T09:00:00.000Z");
   assert_eq!(contact.topics[0].status, Some(inboxjot::ContactStatus::Subscribed));
   assert_eq!(contact.brands[0].status, inboxjot::ContactStatus::Unsubscribed);
@@ -538,6 +541,7 @@ async fn updates_a_contact_by_email_and_clears_a_field() {
     json!({
         "first_name": "Ada",
         "last_name": null,
+        "timezone": null,
         "topics": [{ "id": "top_1", "status": "subscribed" }],
         "brands": [{ "id": "brd_1", "status": "unsubscribed" }]
     })
@@ -1511,16 +1515,7 @@ fn domain() -> Value {
       "sent_last_30_days": 0,
       "bounced_last_30_days": 0,
       "is_default": true,
-      "receiving": { "host": "inbound.acme.dev", "mx": "mx.aws", "shared_address": null },
-      "warmup": {
-          "enabled": false,
-          "started_on": null,
-          "day": null,
-          "limit": null,
-          "next_limit": null,
-          "sent_today": 0,
-          "full_volume_on": null
-      }
+      "receiving": { "host": "inbound.acme.dev", "mx": "mx.aws", "shared_address": null }
   })
 }
 
@@ -1535,6 +1530,10 @@ fn domain_page() -> Value {
       "open_tracking": true,
       "click_tracking": false,
       "sent_last_30_days": 48210,
+      "receiving_enabled": true,
+      "receiving_host": "inbound.acme.dev",
+      "receiving_mx": "mx.aws",
+      "receiving_status": "pending",
       "verified_at": null,
       "created_at": AT
   });
@@ -1580,10 +1579,14 @@ fn decodes_domains() {
   assert_eq!(domain.records[1].record_type, "MX");
   assert_eq!(domain.records[1].status, inboxjot::DomainStatus::TemporaryFailure);
   assert_eq!(domain.tracking_status, inboxjot::TrackingStatus::NotStarted);
-  assert_eq!(domain.warmup.limit, None);
+  assert_eq!(domain.receiving.shared_address, None);
 
   let page: inboxjot::DomainPage = serde_json::from_value(domain_page()).unwrap();
   assert_eq!(page.data[0].pending_record_kinds, [inboxjot::RecordKind::Dmarc]);
+  assert!(page.data[0].receiving_enabled);
+  assert_eq!(page.data[0].receiving_host.as_deref(), Some("inbound.acme.dev"));
+  assert_eq!(page.data[0].receiving_mx.as_deref(), Some("mx.aws"));
+  assert_eq!(page.data[0].receiving_status, inboxjot::DomainStatus::Pending);
 }
 
 fn image() -> Value {
@@ -1797,7 +1800,19 @@ fn segment() -> Value {
                   "operator": "at_least",
                   "value": { "count": 2, "days": 30 }
               },
-              { "field": "property.plan", "operator": "is", "value": "pro" }
+              {
+                  "match": "any",
+                  "rules": [{
+                      "field": "event.order.completed",
+                      "operator": "happened",
+                      "filter": {
+                          "match": "all",
+                          "rules": [
+                              { "field": "data.total", "operator": "between", "value": [10, 50] }
+                          ]
+                      }
+                  }]
+              }
           ]
       },
       "contact_count": null,
@@ -1853,6 +1868,12 @@ async fn maps_segment_methods_to_routes() {
   let client = mock.client();
   let segments = client.segments();
   let contact_ids = SegmentMembers { contact_ids: vec!["con_1".into()] };
+  let email_rule = inboxjot::SegmentRule {
+    field: "email".into(),
+    operator: inboxjot::SegmentOperator::IsSet,
+    value: None,
+    filter: None,
+  };
   let params = inboxjot::ListSegments {
     kind: Some(inboxjot::SegmentType::Dynamic),
     sort: Some(inboxjot::SegmentSort::Contacts),
@@ -1864,11 +1885,13 @@ async fn maps_segment_methods_to_routes() {
     alias: Some("active".into()),
     conditions: Some(inboxjot::SegmentConditions {
       matching: inboxjot::SegmentMatch::Any,
-      rules: vec![inboxjot::SegmentRule {
-        field: "email".into(),
-        operator: inboxjot::SegmentOperator::IsSet,
-        value: None,
-      }],
+      rules: vec![
+        SegmentCondition::Rule(email_rule.clone()),
+        SegmentCondition::Group(inboxjot::SegmentConditions {
+          matching: inboxjot::SegmentMatch::All,
+          rules: vec![SegmentCondition::Rule(email_rule)],
+        }),
+      ],
     }),
     ..Default::default()
   };
@@ -1908,7 +1931,10 @@ async fn maps_segment_methods_to_routes() {
         "alias": "active",
         "conditions": {
             "match": "any",
-            "rules": [{ "field": "email", "operator": "is_set" }]
+            "rules": [
+                { "field": "email", "operator": "is_set" },
+                { "match": "all", "rules": [{ "field": "email", "operator": "is_set" }] }
+            ]
         }
     })
   );
@@ -1920,16 +1946,28 @@ async fn maps_segment_methods_to_routes() {
 
 #[test]
 fn decodes_segments() {
-  let segment: inboxjot::Segment = serde_json::from_value(segment()).unwrap();
+  let raw = segment();
+  let segment: inboxjot::Segment = serde_json::from_value(raw.clone()).unwrap();
   assert_eq!(segment.kind, inboxjot::SegmentType::Dynamic);
   assert_eq!(segment.contact_count, None);
   assert_eq!(segment.alias.as_deref(), Some("active"));
 
   let conditions = segment.conditions.unwrap();
+  assert_eq!(serde_json::to_value(&conditions).unwrap(), raw["conditions"]);
   assert_eq!(conditions.matching, inboxjot::SegmentMatch::All);
-  assert_eq!(conditions.rules[0].value, None);
-  assert_eq!(conditions.rules[1].operator, inboxjot::SegmentOperator::AtLeast);
-  assert_eq!(conditions.rules[1].value, Some(json!({ "count": 2, "days": 30 })));
+  let [
+    SegmentCondition::Rule(email),
+    SegmentCondition::Rule(opened),
+    SegmentCondition::Group(plan),
+  ] = conditions.rules.as_slice()
+  else {
+    panic!("two rules and a group: {:?}", conditions.rules);
+  };
+  assert_eq!(email.value, None);
+  assert_eq!(opened.operator, inboxjot::SegmentOperator::AtLeast);
+  assert_eq!(opened.value, Some(json!({ "count": 2, "days": 30 })));
+  assert_eq!(plan.matching, inboxjot::SegmentMatch::Any);
+  assert_eq!(plan.rules.len(), 1);
 
   let page: inboxjot::SegmentPage = serde_json::from_value(segment_page()).unwrap();
   assert_eq!(page.data[0].kind, inboxjot::SegmentType::Static);
@@ -2196,6 +2234,7 @@ async fn maps_webhook_methods_to_routes() {
         "events": ["email.bounced"]
     })
   );
+  assert_eq!(requests[1].header("idempotency-key"), None);
   assert_eq!(requests[3].json(), json!({ "status": "disabled" }));
   assert_eq!(requests[5].header("idempotency-key"), None);
   assert_eq!(requests[6].header("idempotency-key"), None);
@@ -2360,8 +2399,6 @@ fn api_key_page() -> Value {
   let item = json!({
       "id": "api_1",
       "name": "Production",
-      "prefix": "ibx",
-      "short_token": "Q2pX7aN4",
       "created_at": AT,
       "last_used_at": null,
       "status": "active",
@@ -2379,8 +2416,6 @@ fn api_key_detail() -> Value {
   json!({
       "id": "api_1",
       "name": "Production",
-      "prefix": "ibx",
-      "short_token": "Q2pX7aN4",
       "created_at": AT,
       "last_used_at": AT,
       "status": "inactive",
@@ -2391,7 +2426,6 @@ fn api_key_detail() -> Value {
       "allowed_events": ["signed_up"],
       "expires_at": null,
       "creator_name": null,
-      "previous_short_token": "Hk3Lm9Qz",
       "previous_expires_at": AT,
       "domain_name": "acme.dev",
       "sent_last_30_days": 1204,
@@ -2425,9 +2459,7 @@ fn created_api_key() -> Value {
       "workspace_id": "ws_1",
       "creator_id": "usr_1",
       "name": "Browser",
-      "prefix": "ibx",
-      "short_token": "Q2pX7aN4",
-      "long_token": "MfKQ9r1GKG3tZ8vQ2pX7aN4b",
+      "token": "ibx_Q2pX7aN4_MfKQ9r1GKG3tZ8vQ2pX7aN4b",
       "status": "active",
       "permission": "tracking",
       "scopes": [],
@@ -2436,8 +2468,6 @@ fn created_api_key() -> Value {
       "allowed_events": ["signed_up"],
       "signing_secret": "sig_abc",
       "expires_at": AT,
-      "previous_short_token": null,
-      "previous_long_token": null,
       "previous_expires_at": null,
       "last_used_at": null,
       "created_at": AT,
@@ -2449,10 +2479,8 @@ fn rolled_api_key() -> Value {
   json!({
       "id": "api_1",
       "name": "Browser",
-      "prefix": "ibx",
-      "short_token": "Hk3Lm9Qz",
       "previous_expires_at": AT,
-      "long_token": "Vb7Rt2Wq5Xn8Ys1Za4Pc6Md0",
+      "token": "ibx_Hk3Lm9Qz_Vb7Rt2Wq5Xn8Ys1Za4Pc6Md0",
       "signing_secret": null
   })
 }
@@ -2542,7 +2570,6 @@ fn decodes_api_keys() {
   assert_eq!(detail.allowed_events, ["signed_up"]);
   assert_eq!(detail.creator_name, None);
   assert_eq!(detail.domain_name.as_deref(), Some("acme.dev"));
-  assert_eq!(detail.previous_short_token.as_deref(), Some("Hk3Lm9Qz"));
   assert_eq!(detail.requests_last_30_days, 5_000_000_000);
   assert_eq!(detail.requests_per_second, 10);
   assert_eq!(detail.recent_emails[0].status, inboxjot::EmailStatus::Delivered);
@@ -2550,15 +2577,13 @@ fn decodes_api_keys() {
 
   let created: inboxjot::CreatedApiKey =
     serde_json::from_value(created_api_key()).unwrap();
-  assert_eq!(created.long_token, "MfKQ9r1GKG3tZ8vQ2pX7aN4b");
+  assert_eq!(created.token, "ibx_Q2pX7aN4_MfKQ9r1GKG3tZ8vQ2pX7aN4b");
   assert_eq!(created.signing_secret.as_deref(), Some("sig_abc"));
   assert_eq!(created.permission, inboxjot::ApiKeyPermission::Tracking);
   assert_eq!(created.allowed_events, ["signed_up"]);
-  assert_eq!(created.previous_long_token, None);
 
   let rolled: inboxjot::RolledApiKey = serde_json::from_value(rolled_api_key()).unwrap();
-  assert_eq!(rolled.short_token, "Hk3Lm9Qz");
-  assert_eq!(rolled.long_token, "Vb7Rt2Wq5Xn8Ys1Za4Pc6Md0");
+  assert_eq!(rolled.token, "ibx_Hk3Lm9Qz_Vb7Rt2Wq5Xn8Ys1Za4Pc6Md0");
   assert_eq!(rolled.signing_secret, None);
   assert_eq!(rolled.previous_expires_at.as_deref(), Some(AT));
 
@@ -3531,6 +3556,7 @@ async fn maps_message_methods_to_routes() {
     reply(200, inbound_message_detail()),
     reply(200, inbound_message_detail()),
     reply(200, inbound_message_detail()),
+    reply(200, inbound_message_detail()),
     reply(202, json!({ "id": "eml_1" })),
     reply(200, inbound_timeline()),
     reply(200, json!({ "data": ["billing"] })),
@@ -3547,6 +3573,7 @@ async fn maps_message_methods_to_routes() {
     status: Some("held,failed".into()),
     inbox_id: Some("inb_1".into()),
     tag: Some("billing".into()),
+    direction: Some(inboxjot::SortDirection::Asc),
     ..Default::default()
   };
   let update = inboxjot::UpdateMessage {
@@ -3556,7 +3583,6 @@ async fn maps_message_methods_to_routes() {
   let reply_body = inboxjot::ReplyMessage {
     from: "Acme <support@acme.dev>".into(),
     text: Some("A new mug is on its way.".into()),
-    reply(200, inbound_message_detail()),
     ..Default::default()
   };
   let tags = inboxjot::ListMessageTags { search: Some("bi".into()) };
@@ -3567,13 +3593,13 @@ async fn maps_message_methods_to_routes() {
   messages.get("msg_1").await.unwrap();
   messages.update("msg_1", &update).await.unwrap();
   messages.release("msg_1").await.unwrap();
+  messages.retry("msg_1").await.unwrap();
   let queued = messages.reply("msg_1", &reply_body).await.unwrap();
   messages.timeline("msg_1").await.unwrap();
   messages.tags(&tags).await.unwrap();
   messages.list_notes("msg_1", &page).await.unwrap();
   messages.create_note("msg_1", &note).await.unwrap();
   messages.update_note("msg_1", "note_1", &note).await.unwrap();
-    direction: Some(inboxjot::SortDirection::Asc),
   messages.delete_note("msg_1", "note_1").await.unwrap();
 
   assert_eq!(queued.id, "eml_1");
@@ -3587,6 +3613,7 @@ async fn maps_message_methods_to_routes() {
       ("GET", "/v1/messages/msg_1"),
       ("PATCH", "/v1/messages/msg_1"),
       ("POST", "/v1/messages/msg_1/release"),
+      ("POST", "/v1/messages/msg_1/retry"),
       ("POST", "/v1/messages/msg_1/reply"),
       ("GET", "/v1/messages/msg_1/timeline"),
       ("GET", "/v1/messages/tags?search=bi"),
@@ -3596,7 +3623,6 @@ async fn maps_message_methods_to_routes() {
       ("DELETE", "/v1/messages/msg_1/notes/note_1"),
     ],
   );
-  messages.retry("msg_1").await.unwrap();
 
   let requests = mock.requests();
   assert_eq!(requests[2].json(), json!({ "add_tags": ["billing"] }));
@@ -3613,7 +3639,6 @@ fn decodes_inbound_messages() {
     serde_json::from_value(inbound_message_detail()).unwrap();
   assert_eq!(detail.message.status, inboxjot::InboundMessageStatus::Held);
   assert_eq!(detail.message.status_reason, Some(inboxjot::InboundStatusReason::Spam));
-      ("POST", "/v1/messages/msg_1/retry"),
   assert_eq!(detail.message.from.name.as_deref(), Some("Riti Shah"));
   assert_eq!(detail.authentication.dkim, Some(inboxjot::InboundVerdict::Fail));
   assert_eq!(detail.authentication.dmarc, None);

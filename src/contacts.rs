@@ -94,6 +94,10 @@ pub struct CreateContact {
 
   #[serde(skip_serializing_if = "Option::is_none")]
   pub language: Option<String>,
+  /// A time zone name, such as `America/New_York`. Automations and campaigns use it to
+  /// send at the local time of the contact.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub timezone: Option<String>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub notes: Option<String>,
 
@@ -118,6 +122,11 @@ pub struct UpdateContact {
 
   #[serde(skip_serializing_if = "Option::is_none")]
   pub language: Option<String>,
+  /// A time zone name, such as `America/New_York`. Automations and campaigns use it to
+  /// send at the local time of the contact.
+  /// `Some(None)` clears it.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub timezone: Option<Option<String>>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub notes: Option<Option<String>>,
 
@@ -172,6 +181,8 @@ pub struct SavedContact {
 
   pub status: ContactStatus,
   pub language: String,
+  /// The time zone name, such as `America/New_York`.
+  pub timezone: Option<String>,
   pub properties: Map<String, Value>,
 
   pub segments: Vec<SegmentRef>,
@@ -195,6 +206,8 @@ pub struct Contact {
 
   pub status: ContactStatus,
   pub language: String,
+  /// The time zone name, such as `America/New_York`.
+  pub timezone: Option<String>,
   pub properties: Map<String, Value>,
 
   pub segments: Vec<SegmentRef>,

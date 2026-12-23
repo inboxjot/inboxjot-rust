@@ -98,7 +98,6 @@ pub struct Domain {
   pub bounced_last_30_days: i32,
   pub is_default: bool,
   pub receiving: DomainReceiving,
-  pub warmup: DomainWarmup,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -120,17 +119,6 @@ pub struct DomainReceiving {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-pub struct DomainWarmup {
-  pub enabled: bool,
-  pub started_on: Option<String>,
-  pub day: Option<i64>,
-  pub limit: Option<i64>,
-  pub next_limit: Option<i64>,
-  pub sent_today: i64,
-  pub full_volume_on: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct DomainListItem {
   pub id: String,
   pub name: String,
@@ -141,6 +129,17 @@ pub struct DomainListItem {
   pub open_tracking: bool,
   pub click_tracking: bool,
   pub sent_last_30_days: i32,
+
+  /// Whether the domain receives mail.
+  pub receiving_enabled: bool,
+  /// The host that receives mail, such as `inbound.acme.dev`. `None` when receiving is
+  /// off.
+  pub receiving_host: Option<String>,
+  /// The MX record value that receives mail. `None` when receiving is off.
+  pub receiving_mx: Option<String>,
+  /// The status of the MX record for receiving.
+  pub receiving_status: DomainStatus,
+
   pub verified_at: Option<String>,
   pub created_at: String,
 }

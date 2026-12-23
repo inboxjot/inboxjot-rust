@@ -133,7 +133,18 @@ pub struct UpdateSegment {
 pub struct SegmentConditions {
   #[serde(rename = "match")]
   pub matching: SegmentMatch,
-  pub rules: Vec<SegmentRule>,
+  /// The rules. A rule can be a group of rules, one level deep.
+  pub rules: Vec<SegmentCondition>,
+}
+
+/// One entry of [`SegmentConditions::rules`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum SegmentCondition {
+  /// A group of rules.
+  Group(SegmentConditions),
+  /// One rule.
+  Rule(SegmentRule),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -142,6 +153,9 @@ pub struct SegmentRule {
   pub operator: SegmentOperator,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub value: Option<Value>,
+  /// For an `event.<name>` rule: counts only events whose data matches.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub filter: Option<SegmentConditions>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -169,15 +183,27 @@ pub enum SegmentOperator {
   Equals,
   NotEquals,
   GreaterThan,
+  GreaterThanOrEqual,
   LessThan,
+  LessThanOrEqual,
+  Between,
   Within,
   NotWithin,
   Before,
   After,
+  InNext,
+  MoreThanAgo,
+  Anniversary,
   In,
   NotIn,
   AtLeast,
   Never,
+  Happened,
+  NotHappened,
+  Opened,
+  NotOpened,
+  Clicked,
+  NotClicked,
   #[serde(other)]
   Unknown,
 }

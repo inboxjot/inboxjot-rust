@@ -137,7 +137,7 @@ Set an idempotency key on the resource before the call:
 client.emails().idempotency_key(format!("welcome-{user_id}")).send(&email).await?;
 ```
 
-The client retries with exponential backoff and honors `Retry-After`. A `429` always retries. A `5xx`, a timeout or a network error retries only for a `GET`, a `DELETE` or a request with an idempotency key, so an email is never sent twice. A `Retry-After` over 60 seconds, such as the daily sending limit, goes straight to the caller. `images().upload` returns `Error::UnsupportedIdempotencyKey` for a key, because each attempt gets a new upload URL. `webhooks().rotate_secret`, `api_keys().create` and `api_keys().roll` send no key, because their responses hold a secret.
+The client retries with exponential backoff and honors `Retry-After`. A `429` always retries. A `5xx`, a timeout or a network error retries only for a `GET`, a `DELETE` or a request with an idempotency key, so an email is never sent twice. A `Retry-After` over 60 seconds, such as the daily sending limit, goes straight to the caller. `images().upload` returns `Error::UnsupportedIdempotencyKey` for a key, because each attempt gets a new upload URL. `webhooks().create`, `webhooks().rotate_secret`, `api_keys().create` and `api_keys().roll` send no key, because their responses hold a secret.
 
 ### Errors
 

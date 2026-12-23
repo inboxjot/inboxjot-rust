@@ -31,15 +31,17 @@ impl<'a> Webhooks<'a> {
       .await
   }
 
+  /// Creates a webhook. Only this response and [`Webhooks::get_secret`] hold the
+  /// signing secret.
+  ///
+  /// This call sends no `Idempotency-Key` header, because the response holds a
+  /// secret.
   pub async fn create(
     &self,
     endpoint: &CreateWebhookEndpoint,
   ) -> Result<CreatedWebhookEndpoint> {
     let path = ["v1", "webhooks"];
-    self
-      .client
-      .send(Method::POST, &path, Some(endpoint), self.key())
-      .await
+    self.client.send(Method::POST, &path, Some(endpoint), None).await
   }
 
   pub async fn get(&self, endpoint_id: &str) -> Result<WebhookEndpointDetail> {
