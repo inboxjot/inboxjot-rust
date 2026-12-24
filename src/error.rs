@@ -74,6 +74,7 @@ pub enum ErrorName {
   DomainNotVerified,
   RateLimitExceeded,
   Conflict,
+  ContactsWaiting,
   PreconditionFailed,
   LimitExceeded,
   TestMode,

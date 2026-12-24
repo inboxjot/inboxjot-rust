@@ -41,7 +41,7 @@ pub use self::automations::{
   AutomationStatus, AutomationStep, AutomationStepStats, AutomationTemplate,
   AutomationTimeoutAction, AutomationTopicAction, AutomationTrigger, AutomationWaitDay,
   AutomationWaitPath, AutomationWaitUnit, AutomationWaitWindow, Automations,
-  ListAutomations, UpdateAutomationStatus,
+  CreateAutomation, ListAutomations, UpdateAutomation, UpdateAutomationStatus,
 };
 pub use self::brands::{Brand, BrandInput, BrandPage, Brands};
 pub use self::campaigns::{

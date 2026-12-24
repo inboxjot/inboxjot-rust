@@ -149,7 +149,7 @@ impl Inboxjot {
     Threads::new(self)
   }
 
-  /// Automations, to read them and turn them on and off.
+  /// Automations, to build them and turn them on and off.
   pub fn automations(&self) -> Automations<'_> {
     Automations::new(self)
   }

@@ -1,34 +1,43 @@
 use std::collections::BTreeMap;
 
 use reqwest::Method;
+use reqwest::header::{HeaderName, IF_MATCH};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::Inboxjot;
-use crate::client::NO_BODY;
+use crate::client::{IDEMPOTENCY_KEY, NO_BODY};
 use crate::error::Result;
 use crate::segments::SegmentType;
-use crate::shared::SortDirection;
+use crate::shared::{SortDirection, StatusOk};
 
 /// Flows that send email when a contact does something. Get it with
 /// [`Inboxjot::automations`].
 ///
-/// Build and edit automations in the dashboard. The API reads them and turns them on
-/// and off.
+/// A new automation is a draft. [`Automations::update_status`] turns it on.
 #[derive(Clone, Debug)]
 pub struct Automations<'a> {
   client: &'a Inboxjot,
   idempotency_key: Option<String>,
+  if_match: Option<String>,
 }
 
 impl<'a> Automations<'a> {
   pub(crate) fn new(client: &'a Inboxjot) -> Self {
-    Self { client, idempotency_key: None }
+    Self { client, idempotency_key: None, if_match: None }
   }
 
   /// Sets the `Idempotency-Key` header for the next write.
   pub fn idempotency_key(mut self, key: impl Into<String>) -> Self {
     self.idempotency_key = Some(key.into());
+    self
+  }
+
+  /// Sends `If-Match` with [`Automations::update`]. The update fails with
+  /// [`ErrorName::PreconditionFailed`](crate::ErrorName::PreconditionFailed) when the
+  /// automation changed after this [`AutomationDetail::etag`].
+  pub fn if_match(mut self, etag: impl Into<String>) -> Self {
+    self.if_match = Some(etag.into());
     self
   }
 
@@ -41,11 +50,51 @@ impl<'a> Automations<'a> {
       .await
   }
 
+  /// Creates an automation as a draft, with its trigger, steps and exit rules.
+  ///
+  /// When the steps do not connect, the error lists every problem.
+  pub async fn create(&self, automation: &CreateAutomation) -> Result<AutomationDetail> {
+    let path = ["v1", "automations"];
+    self
+      .client
+      .send(Method::POST, &path, Some(automation), self.key())
+      .await
+  }
+
   /// Gets an automation with its trigger, steps, counts and the problems that stop
   /// it from turning on.
   pub async fn get(&self, automation_id: &str) -> Result<AutomationDetail> {
     let path = ["v1", "automations", automation_id];
     self.client.send(Method::GET, &path, NO_BODY, None).await
+  }
+
+  /// Changes the fields that are set. `steps` replaces every step.
+  ///
+  /// Turn the automation off before you change its trigger, steps or exit rules. When
+  /// contacts wait at a step you remove, the update fails with
+  /// [`ErrorName::ContactsWaiting`](crate::ErrorName::ContactsWaiting) until you set
+  /// [`UpdateAutomation::exit_waiting_contacts`].
+  pub async fn update(
+    &self,
+    automation_id: &str,
+    automation: &UpdateAutomation,
+  ) -> Result<AutomationDetail> {
+    let path = ["v1", "automations", automation_id];
+    let headers: Vec<(HeaderName, &str)> =
+      [(IDEMPOTENCY_KEY, self.key()), (IF_MATCH, self.if_match.as_deref())]
+        .into_iter()
+        .filter_map(|(name, value)| Some((name, value?)))
+        .collect();
+    self
+      .client
+      .send_with_headers(Method::PATCH, &path, Some(automation), &headers)
+      .await
+  }
+
+  /// Deletes an automation and its runs. Turn it off first.
+  pub async fn delete(&self, automation_id: &str) -> Result<StatusOk> {
+    let path = ["v1", "automations", automation_id];
+    self.client.send(Method::DELETE, &path, NO_BODY, self.key()).await
   }
 
   /// Turns an automation on or off. Runs pause while it is off.
@@ -92,6 +141,64 @@ pub struct ListAutomations {
   /// How many automations to return, from 1 to 100. The API default is 50.
   #[serde(skip_serializing_if = "Option::is_none")]
   pub per_page: Option<u32>,
+}
+
+/// The automation that [`Automations::create`] makes.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct CreateAutomation {
+  /// The automation name, up to 200 characters.
+  pub name: String,
+  /// A note about what the automation does, up to 500 characters.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub description: Option<String>,
+
+  /// What starts a run for a contact.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub trigger: Option<AutomationTrigger>,
+  /// Each step by its id, up to 100. The id of a step is the same as its key.
+  #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+  pub steps: BTreeMap<String, AutomationStep>,
+  /// The id of the step that runs first. Required when there are steps.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub first_step_id: Option<String>,
+  /// What ends a run early.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub exit: Option<AutomationExit>,
+  /// Whether a contact can start a new run after the last one ends.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub allow_reentry: Option<bool>,
+}
+
+/// The changes of [`Automations::update`]. A field that is `None` stays as it is.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct UpdateAutomation {
+  /// The automation name, up to 200 characters.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub name: Option<String>,
+  /// A note about what the automation does. `Some(None)` clears it.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub description: Option<Option<String>>,
+
+  /// What starts a run for a contact. `Some(None)` clears it.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub trigger: Option<Option<AutomationTrigger>>,
+  /// Replaces every step. Keep the ids of the steps that stay.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub steps: Option<BTreeMap<String, AutomationStep>>,
+  /// The id of the step that runs first. `Some(None)` clears it.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub first_step_id: Option<Option<String>>,
+  /// What ends a run early. `Some(None)` removes it.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub exit: Option<Option<AutomationExit>>,
+  /// Whether a contact can start a new run after the last one ends.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub allow_reentry: Option<bool>,
+
+  /// `true` removes a step where contacts wait. They leave when the automation turns
+  /// on again.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub exit_waiting_contacts: Option<bool>,
 }
 
 /// The new status of [`Automations::update_status`].
@@ -216,6 +323,8 @@ pub struct AutomationDetail {
   pub step_stats: BTreeMap<String, AutomationStepStats>,
   /// What stops the automation from turning on. Empty when it can turn on.
   pub problems: Vec<AutomationProblem>,
+  /// The version of the automation. Pass it to [`Automations::if_match`].
+  pub etag: String,
 
   /// The id of the user who created it.
   pub creator_id: String,
@@ -228,7 +337,7 @@ pub struct AutomationDetail {
 }
 
 /// What starts a run for a contact.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum AutomationTrigger {
@@ -237,6 +346,7 @@ pub enum AutomationTrigger {
     /// The event name that starts a run, such as `user.created`.
     event: String,
     /// Starts a run only when the event data matches. Rules use `data.<path>` fields.
+    #[serde(skip_serializing_if = "Option::is_none")]
     conditions: Option<AutomationConditions>,
   },
   /// A run starts when a contact subscribes to the topic.
@@ -259,21 +369,23 @@ pub enum AutomationTrigger {
     /// The key of a date contact property, such as `renews_at`.
     property: String,
     /// Days from the date. `-3` starts a run 3 days before it, and `2` two days after.
+    #[serde(skip_serializing_if = "Option::is_none")]
     offset_days: Option<i32>,
     /// The time of day to start runs, such as `09:00`.
     time: String,
     /// The time zone of `time`, such as `America/New_York`.
     time_zone: String,
     /// Matches the month and day every year, such as for a birthday.
+    #[serde(skip_serializing_if = "Option::is_none")]
     yearly: Option<bool>,
   },
   /// A trigger this version of the SDK does not know.
-  #[serde(other)]
+  #[serde(other, skip_serializing)]
   Unknown,
 }
 
 /// One step of an automation.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum AutomationStep {
@@ -299,6 +411,7 @@ pub enum AutomationStep {
     /// The unit of `amount`.
     unit: AutomationWaitUnit,
     /// After the wait, goes on only on these days and hours.
+    #[serde(skip_serializing_if = "Option::is_none")]
     window: Option<AutomationWaitWindow>,
     /// The id of the step that runs next.
     next: Option<String>,
@@ -315,8 +428,10 @@ pub enum AutomationStep {
     /// The unit of `timeout_amount`.
     timeout_unit: AutomationWaitUnit,
     /// What happens when time runs out.
+    #[serde(skip_serializing_if = "Option::is_none")]
     on_timeout: Option<AutomationTimeoutAction>,
     /// The id of the step that runs after a `Branch` timeout.
+    #[serde(skip_serializing_if = "Option::is_none")]
     timeout_next: Option<String>,
   },
   /// Sends the contact down the first path they match.
@@ -375,17 +490,18 @@ pub enum AutomationStep {
     /// The event to record, such as `trial.started`.
     event: String,
     /// The event data. Values can use merge tags.
+    #[serde(skip_serializing_if = "Option::is_none")]
     data: Option<BTreeMap<String, String>>,
     /// The id of the step that runs next.
     next: Option<String>,
   },
   /// A step this version of the SDK does not know.
-  #[serde(other)]
+  #[serde(other, skip_serializing)]
   Unknown,
 }
 
 /// The unit of a wait.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum AutomationWaitUnit {
@@ -393,12 +509,12 @@ pub enum AutomationWaitUnit {
   Hours,
   Days,
   /// A unit this version of the SDK does not know.
-  #[serde(other)]
+  #[serde(other, skip_serializing)]
   Unknown,
 }
 
 /// The days and hours a run can go on after a wait, in the contact's time zone.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AutomationWaitWindow {
   /// The days a run can go on.
   pub days: Vec<AutomationWaitDay>,
@@ -411,7 +527,7 @@ pub struct AutomationWaitWindow {
 }
 
 /// A day of the week in a wait window.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum AutomationWaitDay {
@@ -423,25 +539,27 @@ pub enum AutomationWaitDay {
   Sat,
   Sun,
   /// A day this version of the SDK does not know.
-  #[serde(other)]
+  #[serde(other, skip_serializing)]
   Unknown,
 }
 
 /// One event that a `WaitForEvent` step waits for.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AutomationWaitPath {
   /// A name shown on the canvas. Without one, the canvas shows the event name.
+  #[serde(skip_serializing_if = "Option::is_none")]
   pub name: Option<String>,
   /// The event to wait for, such as `order.completed`.
   pub event: String,
   /// Takes this path only when the event data matches.
+  #[serde(skip_serializing_if = "Option::is_none")]
   pub conditions: Option<AutomationConditions>,
   /// The id of the step that runs next.
   pub next: Option<String>,
 }
 
 /// What a `WaitForEvent` step does when time runs out.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum AutomationTimeoutAction {
@@ -450,14 +568,15 @@ pub enum AutomationTimeoutAction {
   /// Follows `timeout_next`.
   Branch,
   /// An action this version of the SDK does not know.
-  #[serde(other)]
+  #[serde(other, skip_serializing)]
   Unknown,
 }
 
 /// One path of a `CheckIf` step.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AutomationCheckPath {
   /// A name shown on the canvas. Without one, the canvas shows the first condition.
+  #[serde(skip_serializing_if = "Option::is_none")]
   pub name: Option<String>,
   /// The contact takes this path when they match.
   pub conditions: AutomationConditions,
@@ -466,9 +585,10 @@ pub struct AutomationCheckPath {
 }
 
 /// One path of a `RandomSplit` step.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AutomationSplitPath {
   /// A name shown on the canvas. Without one, the canvas shows the percentage.
+  #[serde(skip_serializing_if = "Option::is_none")]
   pub name: Option<String>,
   /// The share of contacts that take this path, from 0 to 100.
   pub percent: u32,
@@ -477,49 +597,52 @@ pub struct AutomationSplitPath {
 }
 
 /// What an `UpdateTopic` step does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum AutomationTopicAction {
   Subscribe,
   Unsubscribe,
   /// An action this version of the SDK does not know.
-  #[serde(other)]
+  #[serde(other, skip_serializing)]
   Unknown,
 }
 
 /// What an `UpdateSegment` step does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum AutomationSegmentAction {
   Add,
   Remove,
   /// An action this version of the SDK does not know.
-  #[serde(other)]
+  #[serde(other, skip_serializing)]
   Unknown,
 }
 
 /// What ends a run early.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AutomationExit {
   /// A run ends as soon as one of these events arrives.
+  #[serde(skip_serializing_if = "Option::is_none")]
   pub events: Option<Vec<AutomationExitEvent>>,
   /// A run ends before its next step when these match.
+  #[serde(skip_serializing_if = "Option::is_none")]
   pub conditions: Option<AutomationConditions>,
 }
 
 /// An event that ends a run.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AutomationExitEvent {
   /// The event that ends the run, such as `order.completed`.
   pub event: String,
   /// Ends the run only when the event data matches.
+  #[serde(skip_serializing_if = "Option::is_none")]
   pub conditions: Option<AutomationConditions>,
 }
 
 /// A set of rules that a contact or an event matches.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AutomationConditions {
   /// Whether every rule or one rule must match.
   #[serde(rename = "match")]
@@ -529,7 +652,7 @@ pub struct AutomationConditions {
 }
 
 /// How many rules of [`AutomationConditions`] must match.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum AutomationMatch {
@@ -538,12 +661,12 @@ pub enum AutomationMatch {
   /// One rule.
   Any,
   /// A value this version of the SDK does not know.
-  #[serde(other)]
+  #[serde(other, skip_serializing)]
   Unknown,
 }
 
 /// One entry of [`AutomationConditions::rules`].
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum AutomationCondition {
   /// A group of rules.
@@ -553,7 +676,7 @@ pub enum AutomationCondition {
 }
 
 /// One rule of [`AutomationConditions`].
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AutomationRule {
   /// The field to check, such as `email`, `property.<key>`, `segment`, `topic`,
   /// `event.<name>`, `data.<path>` or `step.<id>`.
@@ -562,13 +685,15 @@ pub struct AutomationRule {
   pub operator: AutomationOperator,
   /// What to compare with: text, a number, a boolean, a list, a window such as
   /// `{ "count": 2, "days": 30 }`, or a reference such as `{ "ref": "trigger.cart_id" }`.
+  #[serde(skip_serializing_if = "Option::is_none")]
   pub value: Option<Value>,
   /// For an `event.<name>` rule: counts only events whose data matches.
+  #[serde(skip_serializing_if = "Option::is_none")]
   pub filter: Option<AutomationConditions>,
 }
 
 /// How an [`AutomationRule`] compares its field.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum AutomationOperator {
@@ -605,7 +730,7 @@ pub enum AutomationOperator {
   Clicked,
   NotClicked,
   /// An operator this version of the SDK does not know.
-  #[serde(other)]
+  #[serde(other, skip_serializing)]
   Unknown,
 }
 

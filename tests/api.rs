@@ -3939,7 +3939,8 @@ fn automation() -> Value {
               "paths": [30, 70]
           }
       },
-      "problems": [{ "step_id": null, "message": "Add a trigger." }]
+      "problems": [{ "step_id": null, "message": "Add a trigger." }],
+      "etag": "\"v1\""
   })
 }
 
@@ -3981,6 +3982,76 @@ async fn maps_automation_methods_to_routes() {
   let requests = mock.requests();
   assert_eq!(requests[2].json(), json!({ "status": "off" }));
   assert_eq!(requests[2].header("idempotency-key"), Some("off-1"));
+}
+
+#[tokio::test]
+async fn creates_updates_and_deletes_an_automation() {
+  let deleted = json!({ "status": "ok" });
+  let mock = start_mock(replies(vec![automation(), automation(), deleted])).await;
+  let client = mock.client();
+  let source: inboxjot::AutomationDetail = serde_json::from_value(automation()).unwrap();
+
+  let create = inboxjot::CreateAutomation {
+    name: "Welcome series".into(),
+    trigger: source.trigger.clone(),
+    steps: source.steps.clone(),
+    first_step_id: Some("s1".into()),
+    exit: source.exit.clone(),
+    ..Default::default()
+  };
+  client
+    .automations()
+    .idempotency_key("k1")
+    .create(&create)
+    .await
+    .unwrap();
+
+  let update = inboxjot::UpdateAutomation {
+    description: Some(None),
+    steps: Some(source.steps.clone()),
+    exit_waiting_contacts: Some(true),
+    ..Default::default()
+  };
+  client
+    .automations()
+    .if_match(&source.etag)
+    .update("aut_1", &update)
+    .await
+    .unwrap();
+  client.automations().delete("aut_1").await.unwrap();
+
+  assert_routes(
+    &mock,
+    &[
+      ("POST", "/v1/automations"),
+      ("PATCH", "/v1/automations/aut_1"),
+      ("DELETE", "/v1/automations/aut_1"),
+    ],
+  );
+
+  let mut steps = automation_steps();
+  for (step, field) in [("s3", "name"), ("s3", "conditions"), ("s5", "name")] {
+    steps[step]["paths"][0].as_object_mut().unwrap().remove(field);
+  }
+  steps["s3"].as_object_mut().unwrap().remove("timeout_next");
+
+  let requests = mock.requests();
+  assert_eq!(
+    requests[0].json(),
+    json!({
+      "name": "Welcome series",
+      "trigger": automation()["trigger"],
+      "steps": steps,
+      "first_step_id": "s1",
+      "exit": { "events": [{ "event": "order.completed" }] }
+    })
+  );
+  assert_eq!(requests[0].header("idempotency-key"), Some("k1"));
+  assert_eq!(
+    requests[1].json(),
+    json!({ "description": null, "steps": steps, "exit_waiting_contacts": true })
+  );
+  assert_eq!(requests[1].header("if-match"), Some("\"v1\""));
 }
 
 #[test]

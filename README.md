@@ -51,6 +51,7 @@ client.campaigns().send("cmp_...", &SendCampaign { scheduled_at: Some("2026-10-2
 client.campaigns().send_test("cmp_...", &SendTestCampaign { to: vec!["jane@example.com".into()], variant: Some(CampaignVariant::B) }).await?;
 client.campaigns().pick_ab_test_winner("cmp_...", &PickAbTestWinner { variant: CampaignVariant::B }).await?;
 client.automations().update_status("aut_...", &UpdateAutomationStatus { status: AutomationStatus::Off }).await?;
+client.automations().update("aut_...", &UpdateAutomation { name: Some("Welcome".into()), ..Default::default() }).await?;
 client.templates().publish("tpl_...").await?;
 client.segments().add_members("seg_...", &SegmentMembers { contact_ids: vec!["con_...".into()] }).await?;
 
