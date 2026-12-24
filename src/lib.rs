@@ -1,5 +1,6 @@
 mod api_keys;
 mod automations;
+mod blocked_patterns;
 mod brands;
 mod campaigns;
 mod client;
@@ -42,6 +43,10 @@ pub use self::automations::{
   AutomationTimeoutAction, AutomationTopicAction, AutomationTrigger, AutomationWaitDay,
   AutomationWaitPath, AutomationWaitUnit, AutomationWaitWindow, Automations,
   CreateAutomation, ListAutomations, UpdateAutomation, UpdateAutomationStatus,
+};
+pub use self::blocked_patterns::{
+  BlockedPattern, BlockedPatternPage, BlockedPatternSort, BlockedPatterns,
+  CreateBlockedPattern, ListBlockedPatterns, UpdateBlockedPattern,
 };
 pub use self::brands::{Brand, BrandInput, BrandPage, Brands};
 pub use self::campaigns::{

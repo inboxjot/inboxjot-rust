@@ -125,7 +125,7 @@ pub struct ListAutomations {
   #[serde(skip_serializing_if = "Option::is_none")]
   pub status: Option<String>,
 
-  /// `updated`, `name` or `entered`. The API default is `updated`.
+  /// `updated`, `created`, `name` or `entered`. The API default is `updated`.
   #[serde(skip_serializing_if = "Option::is_none")]
   pub sort: Option<String>,
   /// The sort direction. The API default is `desc`.

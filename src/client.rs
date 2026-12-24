@@ -12,6 +12,7 @@ use serde::de::DeserializeOwned;
 
 use crate::api_keys::ApiKeys;
 use crate::automations::Automations;
+use crate::blocked_patterns::BlockedPatterns;
 use crate::brands::Brands;
 use crate::campaigns::Campaigns;
 use crate::contact_imports::ContactImports;
@@ -187,6 +188,11 @@ impl Inboxjot {
   /// The addresses that get no email.
   pub fn suppressions(&self) -> Suppressions<'_> {
     Suppressions::new(self)
+  }
+
+  /// The address patterns that get no email.
+  pub fn blocked_patterns(&self) -> BlockedPatterns<'_> {
+    BlockedPatterns::new(self)
   }
 
   /// The events sent to webhooks, and each try.

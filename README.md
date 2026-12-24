@@ -56,6 +56,7 @@ client.templates().publish("tpl_...").await?;
 client.segments().add_members("seg_...", &SegmentMembers { contact_ids: vec!["con_...".into()] }).await?;
 
 client.suppressions().create(&CreateSuppressions { emails: vec!["jane@example.com".into()] }).await?;
+client.blocked_patterns().create(&CreateBlockedPattern { pattern: "*@example.com".into(), description: None }).await?;
 client.exports().create(&CreateExport::Contacts(ContactExportFilters::default())).await?;
 client.stats().get(&GetStats { from: "2026-10-01".into(), to: "2026-10-31".into(), ..Default::default() }).await?;
 client.logs().list(&ListLogs { outcome: Some(LogOutcome::Failed), ..Default::default() }).await?;
@@ -83,7 +84,7 @@ let image = client
 
 To import contacts from a CSV file, call `contact_imports().create_upload_url` for a signed URL, `PUT` the file to it, then call `contact_imports().create` with the key and the column mapping. `contact_imports().get` returns the progress.
 
-The client covers the whole public API: `emails()`, `contacts()`, `contact_imports()`, `contact_properties()`, `events()`, `campaigns()`, `automations()`, `templates()`, `domains()`, `images()`, `segments()`, `brands()`, `topics()`, `suppressions()`, `stats()`, `exports()`, `logs()`, `api_keys()`, `webhooks()`, `webhook_deliveries()`, `inboxes()`, `messages()` and `threads()`. The [API reference](https://inboxjot.com/docs) lists every endpoint and field.
+The client covers the whole public API: `emails()`, `contacts()`, `contact_imports()`, `contact_properties()`, `events()`, `campaigns()`, `automations()`, `templates()`, `domains()`, `images()`, `segments()`, `brands()`, `topics()`, `suppressions()`, `blocked_patterns()`, `stats()`, `exports()`, `logs()`, `api_keys()`, `webhooks()`, `webhook_deliveries()`, `inboxes()`, `messages()` and `threads()`. The [API reference](https://inboxjot.com/docs) lists every endpoint and field.
 
 ### Inboxes and Messages
 

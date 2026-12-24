@@ -4237,3 +4237,68 @@ async fn refuses_an_id_that_changes_the_path() {
 
   assert!(mock.requests().is_empty());
 }
+
+#[tokio::test]
+async fn maps_blocked_pattern_methods_to_routes() {
+  let pattern = json!({
+      "id": "bpt_1",
+      "pattern": "*@example.com",
+      "description": "Competitor",
+      "creator_name": null,
+      "created_at": AT,
+      "updated_at": AT
+  });
+  let mock = start_mock(replies(vec![
+    json!({ "data": [pattern], "prev_cursor": null, "next_cursor": "c2" }),
+    pattern.clone(),
+    pattern.clone(),
+    status_ok(),
+  ]))
+  .await;
+
+  let client = mock.client();
+  let params = inboxjot::ListBlockedPatterns {
+    query: Some("example".into()),
+    sort: Some(inboxjot::BlockedPatternSort::Pattern),
+    direction: Some(inboxjot::SortDirection::Asc),
+    after: Some("c1".into()),
+    before: Some("c0".into()),
+    per_page: Some(10),
+  };
+  let create = inboxjot::CreateBlockedPattern {
+    pattern: "*@example.com".into(),
+    description: Some("Competitor".into()),
+  };
+  let clear = inboxjot::UpdateBlockedPattern { description: Some(None) };
+
+  let page = client.blocked_patterns().list(&params).await.unwrap();
+  assert_eq!(page.data[0].description.as_deref(), Some("Competitor"));
+  assert_eq!(page.next_cursor.as_deref(), Some("c2"));
+  let patterns = client.blocked_patterns().idempotency_key("k1");
+  assert_eq!(patterns.create(&create).await.unwrap().id, "bpt_1");
+  patterns.update("bpt_1", &clear).await.unwrap();
+  patterns.delete("bpt_1").await.unwrap();
+
+  assert_routes(
+    &mock,
+    &[
+      (
+        "GET",
+        "/v1/blocked-patterns?query=example&sort=pattern&direction=asc&after=c1&before=c0&per_page=10",
+      ),
+      ("POST", "/v1/blocked-patterns"),
+      ("PATCH", "/v1/blocked-patterns/bpt_1"),
+      ("DELETE", "/v1/blocked-patterns/bpt_1"),
+    ],
+  );
+
+  let requests = mock.requests();
+  assert_eq!(
+    requests[1].json(),
+    json!({ "pattern": "*@example.com", "description": "Competitor" })
+  );
+  assert_eq!(requests[2].json(), json!({ "description": null }));
+  for request in &requests[1..] {
+    assert_eq!(request.header("idempotency-key"), Some("k1"));
+  }
+}

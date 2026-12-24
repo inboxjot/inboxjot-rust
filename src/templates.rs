@@ -222,6 +222,7 @@ pub struct ListTemplates {
 #[serde(rename_all = "snake_case")]
 pub enum TemplateSort {
   Updated,
+  Created,
   Name,
 }
 
